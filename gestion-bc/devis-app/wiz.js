@@ -11,12 +11,12 @@
   if (wm && window.fetch) {
     var todo = Array.prototype.slice.call(wm.querySelectorAll('[data-todo]')), wgo = document.getElementById('wmgo'), wst = document.getElementById('wmst');
     if (todo.length) {
-      var k = 0, skip = false;
+      var k = 0, skip = false, nok = 0;
       (function suite() {
-        if (k >= todo.length) { location.reload(); return; }
+        if (k >= todo.length) { if (nok > 0) { location.reload(); } else { wst.textContent = 'La recherche automatique est indisponible : saisis le prix TTC à la main ou utilise les liens, puis valide.'; } return; }
         var c = todo[k]; wst.textContent = 'Recherche des offres : article ' + (k + 1) + ' sur ' + todo.length + '… (25 s max par article ; tu peux valider sans attendre)';
         var fd = new FormData(); fd.append('csrf', wm.elements.csrf.value); fd.append('id', wm.getAttribute('data-id')); fd.append('i', c.getAttribute('data-i')); fd.append('j', c.getAttribute('data-j')); if (skip) { fd.append('skip', '1'); }
-        fetch('offres.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (j) { if (j && j.ko) { skip = true; } k++; suite(); });
+        fetch('offres.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (j) { if (j && j.ok) { nok++; } if (j && j.ko) { skip = true; } k++; suite(); });
       })();
     }
   }

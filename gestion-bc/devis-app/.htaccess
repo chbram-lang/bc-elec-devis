@@ -1,0 +1,4 @@
+# Appli de devis : mêmes règles que l'admin, plus connect-src 'self' (requêtes fetch vers ce site uniquement)
+<IfModule mod_headers.c>
+  Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+</IfModule>
