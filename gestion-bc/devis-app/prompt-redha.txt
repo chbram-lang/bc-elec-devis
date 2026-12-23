@@ -1,0 +1,20 @@
+Tu es un électricien expert en France. Je prépare un devis après une visite chez un particulier (maison dans les Bouches-du-Rhône, terrain avec portail, palmiers et fond de terrain). Voici mes notes de visite :
+
+1. Environ 30 boîtes de dérivation existantes, posées à même la terre : à isoler avec un gel bicomposant (gel fourni par le client).
+2. Éclairage du terrain : 3 projecteurs LED 500 W à poser sur des mâts existants, sur départs séparés.
+3. Panne sur la ligne d'éclairage existante : à diagnostiquer.
+4. Portail : remplacer 2 boîtes de dérivation d'environ 18 × 18 cm, posées contre les piliers, par des boîtiers étanches résistants aux UV. Chaque boîte reçoit environ 5 lignes (moteur, photocellules, feu, lampe du pilier, projecteur), avec des conducteurs oxydés.
+5. Portail : vérifier le fonctionnement des photocellules existantes.
+6. Palmiers : 3 projecteurs 50 W RGB avec télécommande et fixation sur piquets, raccordés sur l'alimentation existante des spots.
+7. Câble enterré d'environ 70 m pour alimenter les poteaux d'éclairage. Le client prépare la tranchée.
+8. Mesure de la prise de terre en plusieurs points.
+Options à chiffrer plus tard : 2 lampes sur les poteaux du portail ; digicode du portail en panne ; luminaires de l'entrée du haut ; vidéosurveillance 6 caméras IP ; 2 projecteurs RGB en luminaire de débordement ; clôture électrique anti-sangliers de 50 m, 4 fils, électrificateur secteur 4 joules.
+
+Règles : l'artisan est auto-entrepreneur, sa journée fait 7 h, il ne facture pas de TVA. N'invente aucun prix ni aucun lien de matériel : écris « à vérifier ». Si une information manque, pose la question au lieu de deviner.
+
+Pour chaque prestation et chaque option, sans en fusionner aucune, réponds en français sous cette forme :
+- Durée estimée (en jours de 7 h) et ta justification en une phrase
+- Matériel nécessaire (désignation, section ou calibre, quantité)
+- Questions à poser au client avant de chiffrer
+- Réserves à écrire dans le devis
+Termine par les risques généraux du chantier (normes, protections, tranchée, extérieur).

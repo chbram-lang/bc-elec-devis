@@ -1,0 +1,19 @@
+name: Déployer sur OVH
+# Manuel : à lancer depuis l'onglet Actions une fois les tests verts.
+on:
+  workflow_dispatch:
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+      - name: Envoi FTP (appli de devis et adresse dédiée seulement)
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASS: ${{ secrets.FTP_PASS }}
+          FTP_DIR: ${{ secrets.FTP_DIR }}
+        run: |
+          test -n "$FTP_HOST" && test -n "$FTP_USER" && test -n "$FTP_PASS" || { echo "Secrets FTP manquants"; exit 1; }
+          lftp -e "set ftp:ssl-force true; set ssl:verify-certificate yes; open -u \"$FTP_USER\",\"$FTP_PASS\" \"$FTP_HOST\"; mirror -R --verbose --exclude-glob .git* gestion-bc/devis-app \"${FTP_DIR:-.}/gestion-bc/devis-app\"; mirror -R --verbose pro-devis \"${FTP_DIR:-.}/pro-devis\"; bye"

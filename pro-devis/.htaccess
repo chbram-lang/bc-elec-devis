@@ -1,0 +1,9 @@
+# Adresse dédiée de l'appli de devis (https://bc-elec-domotique.fr/pro-devis/) : même appli, même connexion, jamais indexée.
+RewriteEngine On
+RewriteBase /pro-devis/
+RewriteRule ^$ /gestion-bc/devis-app/index.php [L]
+RewriteRule ^(.+)$ /gestion-bc/devis-app/$1 [L]
+<IfModule mod_headers.c>
+  Header always set X-Robots-Tag "noindex, nofollow, noarchive"
+  Header always set Cache-Control "no-store"
+</IfModule>
