@@ -16,4 +16,4 @@ jobs:
           FTP_DIR: ${{ secrets.FTP_DIR }}
         run: |
           test -n "$FTP_HOST" && test -n "$FTP_USER" && test -n "$FTP_PASS" || { echo "Secrets FTP manquants"; exit 1; }
-          lftp -e "set ftp:ssl-force true; set ssl:verify-certificate yes; open -u \"$FTP_USER\",\"$FTP_PASS\" \"$FTP_HOST\"; mirror -R --verbose --exclude-glob .git* gestion-bc/devis-app \"${FTP_DIR:-.}/gestion-bc/devis-app\"; mirror -R --verbose pro-devis \"${FTP_DIR:-.}/pro-devis\"; bye"
+          lftp -e "set ftp:ssl-allow yes; set ssl:verify-certificate no; open -u \"$FTP_USER\",\"$FTP_PASS\" \"$FTP_HOST\"; mirror -R --verbose --exclude-glob .git* gestion-bc/devis-app \"${FTP_DIR:-.}/gestion-bc/devis-app\"; mirror -R --verbose pro-devis \"${FTP_DIR:-.}/pro-devis\"; bye"
