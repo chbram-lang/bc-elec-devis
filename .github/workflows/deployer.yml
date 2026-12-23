@@ -16,5 +16,12 @@ jobs:
           FTP_DIR: ${{ secrets.FTP_DIR }}
         run: |
           test -n "$FTP_HOST" && test -n "$FTP_USER" && test -n "$FTP_PASS" || { echo "Secrets FTP manquants"; exit 1; }
-          D="${FTP_DIR:-.}"
-          lftp -e "set ftp:ssl-allow yes; set ssl:verify-certificate no; open -u \"$FTP_USER\",\"$FTP_PASS\" \"$FTP_HOST\"; echo '== racine de connexion =='; pwd; cls -1; echo '== dossier cible =='; cls -1 \"$D\"; mirror -R --exclude-glob .git* gestion-bc/devis-app \"$D/gestion-bc/devis-app\"; mirror -R pro-devis \"$D/pro-devis\"; echo '== verification =='; cls -l \"$D/gestion-bc/devis-app/wiz.js\" \"$D/gestion-bc/devis-app/.htaccess\" \"$D/pro-devis/.htaccess\"; bye"
+          L() { lftp -e "set ftp:ssl-allow yes; set ssl:verify-certificate no; open -u \"$FTP_USER\",\"$FTP_PASS\" \"$FTP_HOST\"; $1; bye"; }
+          # Racine web : on prend le dossier qui contient deja l'appli de devis (le secret FTP_DIR n'est utilise qu'en dernier recours)
+          D=""
+          for c in www www/bc-elec-domotique.fr "${FTP_DIR:-.}"; do
+            if L "cls -1 \"$c/gestion-bc/devis-app/_dv.php\"" 2>/dev/null | grep -q "_dv.php"; then D="$c"; break; fi
+          done
+          [ -n "$D" ] || { echo "Racine web introuvable (aucun dossier ne contient gestion-bc/devis-app/_dv.php)"; L "cls -1 www"; exit 1; }
+          echo "Racine web detectee : $D"
+          L "mirror -R --exclude-glob .git* gestion-bc/devis-app \"$D/gestion-bc/devis-app\"; mirror -R pro-devis \"$D/pro-devis\"; echo '== verification =='; cls -l \"$D/gestion-bc/devis-app/wiz.js\" \"$D/gestion-bc/devis-app/.htaccess\" \"$D/pro-devis/.htaccess\""
