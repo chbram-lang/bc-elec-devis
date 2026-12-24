@@ -1,0 +1,86 @@
+// Calculs du devis : fonctions pures, portage fidèle de gestion-bc/devis-app/_dv_calc.php.
+// tests/calc.test.js compare les deux versions : modifier l'une oblige à modifier l'autre.
+(function (racine) {
+  'use strict';
+  const HEURES_JOUR = 7;
+  // Arrondi au centime insensible aux erreurs binaires (1.005 → 1,01), comme round() de PHP.
+  const r2 = (x) => Math.round(Number((x * 100).toPrecision(14))) / 100;
+  const pos = (x) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : 0; };
+
+  // « 1 234,5 » → 1234.5 ; null si ce n'est pas un nombre positif.
+  function nombre(s) {
+    const t = String(s == null ? '' : s).replace(/[\s\u00a0\u202f€]/g, '').replace(',', '.');
+    if (!/^\d*\.?\d+$|^\d+\.$/.test(t)) return null;
+    const v = parseFloat(t);
+    return v < 1000000 ? v : null;
+  }
+  const milliers = (s) => s.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  function euros(v) { const [e, c] = r2(v).toFixed(2).split('.'); return milliers(e) + ',' + c + '\u00a0€'; }
+  function court(v) { return String(r2(v)).replace('.', ','); }
+  function duree(h) {
+    if (!pos(h)) return 'durée à saisir';
+    const j = r2(h / HEURES_JOUR);
+    return h < HEURES_JOUR ? court(h) + ' h' : court(j) + ' j';
+  }
+
+  function materiel(p) {
+    let t = 0;
+    for (const l of p.materiel || []) if (!l.client) t += pos(l.qte) * pos(l.pu);
+    return t + pos(p.forfait);
+  }
+  const sansPrix = (p) => (p.materiel || []).filter((l) => !l.client && l.pu == null).length;
+
+  function prestation(p, taux, marge) {
+    const jours = pos(p.heures) / HEURES_JOUR, mat = materiel(p), mo = jours * taux;
+    return { jours, materiel: mat, mo, offert: !!p.offert, sansPrix: sansPrix(p),
+      prix: p.offert ? 0 : r2(mat * (1 + pos(marge) / 100) + mo) };
+  }
+
+  // reglages : { taux, deplacement: 'offert' | 'facture' | 'aucun', deplacementTarif }
+  function devis(d, reglages) {
+    const taux = pos(reglages.taux), marge = pos(d.marge);
+    let pct = d.acomptePct == null ? 50 : Number(d.acomptePct);
+    if (!(pct >= 0 && pct <= 100)) pct = 50;
+    const lignes = [], options = [];
+    let total = 0, mat = 0, jours = 0, manque = 0;
+    (d.prestations || []).forEach((p, i) => {
+      const c = prestation(p, taux, marge); c.i = i;
+      if (p.option) { c.statut = c.prix > 0 ? 'Prix estimatif' : 'À chiffrer'; options.push(c); return; }
+      lignes.push(c); total += c.prix; jours += c.jours; manque += c.sansPrix;
+      if (!c.offert) mat += c.materiel * (1 + marge / 100);
+    });
+    const mode = ['facture', 'aucun'].includes(reglages.deplacement) ? reglages.deplacement : 'offert';
+    const dep = { mode, valeur: mode === 'aucun' ? 0 : r2(pos(reglages.deplacementTarif) * Math.ceil(jours - 1e-9)), prix: 0 };
+    if (mode === 'facture') { dep.prix = dep.valeur; total += dep.prix; }
+    total = r2(total); mat = r2(mat);
+    // L'acompte couvre au moins le matériel à acquérir : l'artisan n'avance pas d'argent.
+    const demande = r2(total * pct / 100);
+    const acompte = total > 0 ? r2(Math.min(total, Math.max(demande, mat))) : 0;
+    return { lignes, options, deplacement: dep, total, jours, materiel: mat, acompte, solde: r2(total - acompte),
+      sansPrix: manque, acompteReleve: total > 0 && acompte > demande, partMateriel: total > 0 ? Math.round(mat / total * 100) : 0 };
+  }
+
+  // Clé de contrôle SIREN (9 chiffres) ou SIRET (14 chiffres).
+  function siretValide(s) {
+    const t = String(s || '').replace(/\D/g, '');
+    if (t.length !== 9 && t.length !== 14) return false;
+    let somme = 0;
+    for (let i = 0; i < t.length; i++) { let n = +t[t.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } somme += n; }
+    return somme % 10 === 0;
+  }
+  function ibanValide(s) {
+    const t = String(s || '').replace(/\s/g, '').toUpperCase();
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(t) || (t.startsWith('FR') && t.length !== 27)) return false;
+    let reste = 0;
+    for (const c of t.slice(4) + t.slice(0, 4)) for (const x of String(parseInt(c, 36))) reste = (reste * 10 + +x) % 97;
+    return reste === 1;
+  }
+  const dateFr = (iso) => { const [a, m, j] = String(iso).slice(0, 10).split('-'); return j + '/' + m + '/' + a; };
+  // « Devis NOM Prénom JJ-MM-AAAA v1.pdf » : lettres, chiffres, espaces, point, tiret, tiret bas.
+  function nomFichier(d) {
+    const client = String(d.client.nom || 'Client').replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim() || 'Client';
+    return 'Devis ' + client + ' ' + dateFr(d.date).replace(/\//g, '-') + ' v' + (d.version || 1) + '.pdf';
+  }
+  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, prestation, devis, siretValide, ibanValide, dateFr, nomFichier };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else racine.Calc = api;
+})(typeof self !== 'undefined' ? self : this);

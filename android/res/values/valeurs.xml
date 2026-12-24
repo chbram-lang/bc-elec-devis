@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Devis BC Elec</string>
+  <color name="bleu">#0F2A43</color>
+  <style name="Appli" parent="android:Theme.Material.Light.NoActionBar">
+    <item name="android:colorPrimary">@color/bleu</item>
+    <item name="android:colorPrimaryDark">@color/bleu</item>
+    <item name="android:colorAccent">@color/bleu</item>
+    <item name="android:windowBackground">@color/bleu</item>
+  </style>
+</resources>
