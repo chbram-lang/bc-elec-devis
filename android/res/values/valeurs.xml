@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="app_name">Devis BC Elec</string>
+  <string name="app_name">Mes devis</string>
   <color name="bleu">#0F2A43</color>
   <style name="Appli" parent="android:Theme.Material.Light.NoActionBar">
     <item name="android:colorPrimary">@color/bleu</item>

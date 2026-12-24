@@ -1,4 +1,4 @@
-// Écrans de l'appli. Tout reste sur le téléphone : aucune requête réseau.
+// Écrans de l'appli. Les données restent sur le téléphone. Seule la demande de matériel passe par le site de l'artisan (voir Ia).
 'use strict';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
@@ -17,10 +17,13 @@ const Disque = window.Natif ? {
 const lireJson = (n, defaut) => { try { return JSON.parse(Disque.lire(n)) || defaut; } catch (e) { return defaut; } };
 function garder(n, o) { if (!Disque.ecrire(n, typeof o === 'string' ? o : JSON.stringify(o))) { toast('Enregistrement impossible : la mémoire du téléphone est peut-être pleine.'); return false; } return true; }
 
-const PROFIL = { raison: 'BC Elec & Domotique', nom: '', metier: 'Électricité et domotique', adresse: '', tel: '', email: '', siret: '', assurance: '', titulaire: '', iban: '', bic: '', mentions: '', logo: '',
+const PROFIL = { raison: '', nom: '', metier: '', metiers: [], adresse: '', tel: '', email: '', siret: '', assurance: '', titulaire: '', iban: '', bic: '', mentions: '', logo: '',
   taux: 320, deplacement: 'offert', deplacementTarif: 50, acomptePct: 50, validite: 30, prochain: 1, pret: false,
   message: 'Bonjour,\n\nVoici votre devis. Les options sont à affiner ensemble, et je reste disponible pour en parler.\n\nBonne journée,' };
 let profil = Object.assign({}, PROFIL, lireJson('profil.json', {}));
+// La version 1.0 imprimait « Électricité et domotique » par défaut : l'appli est maintenant ouverte à tous les métiers.
+if (profil.pret && !profil.v11 && profil.metier === 'Électricité et domotique') profil.metier = '';
+profil.v11 = true;
 let modeles = lireJson('modeles.json', []);
 let tous = [];
 function charger() { tous = Disque.lister().filter((n) => /^devis-.*\.json$/.test(n)).map((n) => lireJson(n, null)).filter(Boolean).sort((a, b) => b.modifie - a.modifie); }
@@ -37,6 +40,34 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && min
 const reglages = (x) => ({ taux: x.taux, deplacement: x.deplacement, deplacementTarif: x.deplacementTarif });
 const calcul = (x) => Calc.devis(x, reglages(x));
 
+// ---------- Métiers. Une prestation de la version 1.0, sans métier, est électrique.
+const nomMetier = (k) => (Catalogue.METIERS.find((m) => m[0] === k) || ['', '', ''])[2];
+const estElec = (p) => p.metier === undefined || p.metier === 'elec';
+const MOTS_ELEC = /[ée]lectri|\bprises?\b(?! (de|en) )|interrupteur|disjoncteur|diff[ée]rentiel|luminaire|[ée]clairage|\bspots?\b|domotique|borne de recharge|rj45/i;
+const sansAccent = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const metiersTries = () => Catalogue.METIERS.slice().sort((a, b) => profil.metiers.includes(b[0]) - profil.metiers.includes(a[0]));
+
+// ---------- DeepSeek, interrogé par le site de l'artisan : la clé n'est jamais dans l'appli
+const Ia = window.Natif && Natif.relie ? { relie: () => Natif.relie(), appeler: (id, q) => Natif.appeler(id, JSON.stringify(q)), oublier: () => Natif.oublier(), site: () => Natif.ouvrirSite() }
+  : window.IaEssai || { relie: () => false, appeler: (id) => setTimeout(() => reponseIa(id, 0, ''), 50), oublier() {}, site() {} };
+const attenteIa = {};
+function appelerIa(q) { return new Promise((ok) => { const id = uid(); attenteIa[id] = ok; Ia.appeler(id, q); }); }
+window.reponseIa = (id, code, texte) => { let j = {}; try { j = JSON.parse(texte) || {}; } catch (e) { /* page d'erreur du serveur */ } if (attenteIa[id]) attenteIa[id]({ code, j }); delete attenteIa[id]; };
+const ERREURS_IA = { cle: 'La clé DeepSeek du site est absente ou refusée. Vérifie-la dans l’espace Devis IA, page Clé IA.', solde: 'Le compte DeepSeek n’a plus de crédit.', quota: 'La limite de demandes du jour est atteinte.', personnel: 'Une donnée personnelle a été repérée dans la prestation. Retire-la puis recommence.', ia: 'DeepSeek n’a pas donné de réponse utilisable. Réessaie.' };
+const erreurIa = ({ code, j }) => (code === 0 ? 'Pas de réponse du site. Vérifie ta connexion internet.' : ERREURS_IA[j.err] || 'Le site a répondu avec une erreur (' + code + ').');
+// Texte envoyé : la prestation et ses précisions, jamais le client. Son nom, son adresse, un numéro ou un e-mail écrits dans une prestation sont masqués.
+function sansClient(t, x) {
+  let s = String(t);
+  const mots = x.client.nom.split(/[\s,.-]+/).filter((m) => m.length > 2), bouts = x.client.adresse.split(',').map((m) => m.trim()).filter((m) => m.length > 3);
+  for (const m of bouts.concat(mots)) s = s.replace(new RegExp('(?<![\\p{L}\\d])' + m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\d])', 'giu'), '…');
+  return s.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '…').replace(/(?:\+33 ?|\b0)[1-9](?:[ .-]?\d{2}){4}\b/g, '…').replace(/\bFR\d{2}[ \d A-Z]{10,}/g, '…');
+}
+function demandeMateriel(p, x) {
+  const rep = p.questions.filter((q) => q.rep).map((q) => q.q.replace(/\s*\?$/, '') + ' : ' + q.rep);
+  const prec = rep.concat(p.taches.filter(Boolean).length ? ['Étapes : ' + p.taches.filter(Boolean).join(' ; ')] : [], p.note ? [p.note] : []).join('. ');
+  return { action: 'materiel', metier: nomMetier(p.metier === undefined ? 'elec' : p.metier), prestation: sansClient(p.titre, x).slice(0, 300), precisions: sansClient(prec, x).slice(0, 1500) };
+}
+
 // ---------- Réserves : une liste par devis, chaque réserve se souvient de sa prestation
 const Reserves = {
   textes(x) {
@@ -49,7 +80,7 @@ const Reserves = {
       if (utile && k < 0) x.reserves.unshift({ id: uid(), txt, on: true, auto: cle }); else if (!utile && k >= 0) x.reserves.splice(k, 1);
     };
     auto('amiante', Catalogue.RESERVE_AMIANTE, x.annee === 'Avant 1997' && x.prestations.some((p) => p.percage));
-    auto('tableau', Catalogue.RESERVE_TABLEAU, x.prestations.length > 0 && !x.prestations.some((p) => p.tableau));
+    auto('tableau', Catalogue.RESERVE_TABLEAU, x.prestations.some(estElec) && !x.prestations.some((p) => p.tableau));
     x.reserves = x.reserves.filter((r) => !r.src || x.prestations.some((p) => p.id === r.src));
   }
 };
@@ -64,12 +95,14 @@ function nouveauDevis(client) {
     reserves: Catalogue.RESERVES_GENERALES.map((txt) => ({ id: uid(), txt, on: true })), prepare: Catalogue.PREPARE.map((txt) => ({ txt, on: true })) };
   profil.prochain = n + 1; garder('profil.json', profil); sauver();
 }
+// Après l'ajout, « Retour » ramène à la liste des travaux, pas au choix du métier.
+function ouvrirAjout(p) { while (pile.length && pile[pile.length - 1].nom === 'choisir') pile.pop(); aller('prestation', { p: p.id }, true); }
 function ajouterPrestation(src, titre) {
   const m = src || {};
   const p = { id: uid(), ic: m.ic || '🛠️', titre: titre || m.titre || '', heures: m.heures || 0, forfait: m.forfait || 0, note: m.note || '', offert: false, option: false, valeurOfferte: 0,
-    percage: src ? !!m.percage : true, tableau: !!m.tableau, taches: (m.taches || []).slice(), photos: [],
+    metier: src ? (m.metier === undefined ? 'elec' : m.metier) : (vue.metier || (MOTS_ELEC.test(titre) ? 'elec' : '')), percage: src ? !!m.percage : true, tableau: !!m.tableau, taches: (m.taches || []).slice(), photos: [],
     questions: (m.questions || []).map((q) => ({ q: q.q, choix: q.choix.slice(), rep: '' })),
-    materiel: (m.materiel || []).map((l) => (typeof l === 'string' ? { d: l, qte: 1, pu: null, client: false } : copie(l))) };
+    materiel: (m.materiel || []).map((l) => (typeof l === 'string' ? { d: l, qte: 1, pu: null, client: false, auto: l } : copie(l))) };
   d.prestations.push(p);
   for (const txt of m.reserves || []) d.reserves.push({ id: uid(), txt, on: true, src: p.id });
   for (const txt of m.prepare || []) if (!d.prepare.some((x) => x.txt === txt)) d.prepare.push({ txt, on: true });
@@ -109,9 +142,10 @@ const nomClient = (x) => x.client.nom || 'Client à renseigner';
 const pluriel = (n, mot) => n + ' ' + mot + (n > 1 ? 's' : '');
 
 const VUES = {
-  bienvenue: () => tete('Bienvenue', 'Trois choses à vérifier, puis ton premier devis.') + `<main>
-    <div class="c">${champ('Nom de ton entreprise', 'r.raison', profil.raison)}${champ('Taux journalier (7 h), en €', 'r.taux', profil.taux, { num: 1 })}${champ('Numéro de ton prochain devis', 'r.prochain', profil.prochain, { num: 1 })}
+  bienvenue: () => tete('Bienvenue', 'Quelques points à vérifier, puis ton premier devis.') + `<main>
+    <div class="c">${champ('Nom de ton entreprise', 'r.raison', profil.raison, { ex: 'Entreprise Dupont' })}${champ('Taux journalier (7 h), en €', 'r.taux', profil.taux, { num: 1 })}${champ('Numéro de ton prochain devis', 'r.prochain', profil.prochain, { num: 1 })}
     <p class="s">Reprends la suite de tes devis actuels pour ne pas avoir deux fois le même numéro.</p></div>
+    <div class="c">${choixMetiers()}</div>
     <p class="s">SIRET, assurance, IBAN et logo se remplissent dans Réglages. Tes devis et tes clients restent sur ce téléphone.</p></main>
     <footer><button class="b p" data-a="commencer">Commencer</button></footer>`,
 
@@ -121,7 +155,7 @@ const VUES = {
     const carte = (x) => { const c = calcul(x); return `<button class="c" data-a="ouvrir" data-v="${x.id}"><div class="r b0"><b>${esc(nomClient(x))}</b><span class="et ${x.statut}">${STATUTS[x.statut]}</span></div><div class="r b0 s" style="margin-top:4px"><span>${esc(x.numero)}${x.version > 1 ? ' v' + x.version : ''} · ${pluriel(x.prestations.length, 'prestation')}</span><span class="px" style="color:var(--encre)">${euros(c.total)}</span></div></button>`; };
     const bloc = (t, s) => { const g = l.filter((x) => s.includes(x.statut)); return g.length ? `<h2>${t}</h2>` + g.map(carte).join('') : ''; };
     const manque = !profil.siret || !profil.assurance;
-    return tete('Devis', profil.raison) + `<main><button class="b p" data-a="nouveau">Nouveau devis</button>
+    return tete('Mes devis', profil.raison) + `<main><button class="b p" data-a="nouveau">Nouveau devis</button>
       ${manque && tous.length ? '<button class="c" data-a="onglet" data-v="reglages"><b>Complète tes réglages</b><div class="s">Il manque ton SIRET ou ton assurance sur les devis.</div></button>' : ''}
       ${tous.length > 4 || f ? `<label>Rechercher<input type="search" id="cherche" value="${esc(vue.cherche || '')}" placeholder="Client, ville ou numéro"></label>` : ''}
       <div id="liste">${VUES.listeDevis(bloc, l)}</div></main>` + onglets('accueil');
@@ -139,19 +173,28 @@ const VUES = {
       <button class="b t" data-a="choisir">Ajouter une prestation</button></main>
       <footer>${pied(c)}<button class="b p" data-a="versDevis"${d.prestations.length ? '' : ' disabled style="opacity:.45"'}>Voir le devis</button></footer>`; },
 
-  choisir: () => { const f = (vue.cherche || '').toLowerCase(), ok = (m) => m.titre.toLowerCase().includes(f);
-    const bout = (m, a) => `<button data-a="${a}" data-v="${m.id}"><span aria-hidden="true">${m.ic}</span>${esc(m.titre)}</button>`;
-    return tete('Quelle prestation ?', nomClient(d)) + `<main><label>Décris-la avec tes mots, ou choisis plus bas<input type="text" id="libre" placeholder="Remplacer 3 prises dans le salon" autocomplete="off"></label><button class="b" data-a="ajouterLibre">Ajouter cette prestation</button>
-      ${modeles.length ? '<h2>Mes modèles</h2><div class="gr">' + modeles.filter(ok).map((m) => bout(m, 'ajouterModele')).join('') + '</div>' : ''}
-      <h2>Prestations courantes</h2><div class="gr">${Catalogue.C.map((m) => bout(m, 'ajouterCat')).join('')}</div></main>`; },
+  choisir: () => tete(vue.metier ? nomMetier(vue.metier) : 'Quelle prestation ?', nomClient(d)) + `<main><label>${vue.metier ? 'Cherche, ou écris la tienne' : 'Cherche dans tous les métiers, ou écris la tienne'}<input type="text" id="libre" value="${esc(vue.cherche || '')}" placeholder="Remplacer la baignoire" autocomplete="off"></label><div id="resultats">${VUES.resultats()}</div></main>`,
+  resultats: () => {
+    const t = (vue.cherche || '').trim(), tousMots = sansAccent(t).split(/[^a-z0-9]+/).filter((x) => x.length > 2 || /\d/.test(x)).map((x) => (x.length > 4 ? x.replace(/(er|es|e|s|x)$/, '') : x));
+    // « remplacer la baignoire » cherche « baignoire » : le verbe ne compte que s'il est seul.
+    const utiles = tousMots.filter((k) => !/^(rempla|pos[er]?$|install|chang|refai|refec|creer|creat|faire|ajout|repar|depos|avec|pour|dans|les|des|une|sur)/.test(k)), mots = utiles.length ? utiles : tousMots;
+    const bout = (m, a) => `<button data-a="${a}" data-v="${m.id}"><span aria-hidden="true">${m.ic}</span>${esc(m.titre)}</button>`, grille = (l, a) => `<div class="gr">${l.map((m) => bout(m, a)).join('')}</div>`;
+    const dans = (m) => !vue.metier || (m.metier === undefined ? 'elec' : m.metier) === vue.metier;
+    const note = (m) => { const x = sansAccent(m.titre + ' ' + nomMetier(m.metier)), y = sansAccent((m.taches || []).join(' ')); return mots.reduce((n, k) => n + (x.includes(k) ? 3 : y.includes(k) ? 1 : 0), 0); };
+    const tri = (l) => (mots.length ? l.map((m) => [note(m), m]).filter((x) => x[0] > 0).sort((p, q) => q[0] - p[0]).slice(0, 12).map((x) => x[1]) : l);
+    const mod = tri(modeles.filter(dans)), cat = tri(Catalogue.C.filter(dans));
+    return (t ? `<button class="b p" data-a="ajouterLibre">Ajouter « ${esc(t.length > 60 ? t.slice(0, 60) + '…' : t)} »</button>` : '') + (mod.length ? '<h2>Mes modèles</h2>' + grille(mod, 'ajouterModele') : '')
+      + (mots.length || vue.metier ? (cat.length ? `<h2>${mots.length ? 'Prestations proches' : 'Prestations courantes'}</h2>` + grille(cat, 'ajouterCat') : '')
+        : '<h2>Choisis un métier</h2><div class="gr">' + metiersTries().map(([k, ic, n]) => `<button data-a="metier" data-v="${k}"><span aria-hidden="true">${ic}</span>${esc(n)}</button>`).join('') + '</div>');
+  },
 
   prestation: () => { const p = presta(), c = Calc.prestation(p, d.taux, d.marge);
     return tete(p.titre || 'Prestation', nomClient(d)) + `<main>
       <div class="c">${champ('Intitulé sur le devis', 'o.titre', p.titre)}</div>
       ${p.questions.length ? `<div class="c"><b>À voir avec le client</b>${p.questions.map((q, i) => `<div><span class="s">${esc(q.q)}</span><div class="pu">${q.choix.map((x) => `<button data-a="rep" data-i="${i}" data-v="${esc(x)}" aria-pressed="${q.rep === x}">${esc(x)}</button>`).join('')}<button data-a="repAutre" data-i="${i}" aria-pressed="${!!q.rep && !q.choix.includes(q.rep)}">${q.rep && !q.choix.includes(q.rep) ? esc(q.rep) : 'Autre'}</button></div></div>`).join('')}</div>` : ''}
       <div class="c"><div class="r"><b>Durée</b><div class="pas"><button data-a="h-" aria-label="Retirer une demi-heure">−</button><input type="text" inputmode="decimal" data-n="1" data-m="o.heures" id="heures" value="${p.heures ? court(p.heures) : ''}" placeholder="0" aria-label="Durée en heures"><span>h</span><button data-a="h+" aria-label="Ajouter une demi-heure">+</button></div></div>${puces('heures', [[1, '1 h'], [3.5, '½ jour'], [7, '1 jour'], [10.5, '1,5 jour'], [14, '2 jours'], [21, '3 jours']], p.heures)}</div>
-      <div class="c"><b>Matériel</b>${champ('Montant global payé en magasin, en €', 'o.forfait', p.forfait, { num: 1, ex: '0' })}<p class="s">Ou détaille ligne par ligne. Le client ne voit que le prix de la prestation.</p>
-        ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix unitaire €" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div></div>`).join('')}
+      <div class="c"><b>Matériel</b>${p.attente ? '<button class="b" disabled>DeepSeek prépare la liste…</button>' : `<button class="b" data-a="ia">${p.propose ? 'Voir la liste de DeepSeek' : 'Demander la liste à DeepSeek'}</button>`}${champ('Montant global payé en magasin, en €', 'o.forfait', p.forfait, { num: 1, ex: '0' })}<p class="s">Ou détaille ligne par ligne. Le client ne voit que le prix de la prestation.</p>
+        ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité${l.u ? ' en ' + esc(l.u) : ''}"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix €${l.u ? ' / ' + esc(l.u) : ''}" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div></div>`).join('')}
         <button class="b t" data-a="ajMat">Ajouter une ligne</button></div>
       <div class="c"><b>Ce qui sera réalisé</b>${p.taches.map((t, i) => `<div class="li"><input type="text" data-m="o.taches.${i}" value="${esc(t)}" aria-label="Étape ${i + 1}"><button class="x" data-a="supTache" data-v="${i}" aria-label="Retirer cette étape">✕</button></div>`).join('')}<button class="b t" data-a="ajTache">Ajouter une étape</button>${champ('Précision écrite sur le devis (facultatif)', 'o.note', p.note, { long: 1 })}</div>
       <div class="c"><b>Photos</b><div class="ph">${p.photos.map((x) => `<button data-a="photo" data-v="${x.id}"><img alt="${esc(x.legende || 'Photo')}" src="${Disque.lire('photo-' + x.id + '.txt') || ''}"></button>`).join('')}</div><button class="b t" data-a="ajPhoto">Ajouter une photo</button></div>
@@ -186,13 +229,16 @@ const VUES = {
 
   reglages: () => { const e1 = profil.siret && !Calc.siretValide(profil.siret), e2 = profil.iban && !Calc.ibanValide(profil.iban);
     return tete('Réglages', 'Ces informations s’impriment sur tes devis.') + `<main>
-      <h2>Mon entreprise</h2><div class="c">${champ('Nom de l’entreprise', 'r.raison', profil.raison)}${champ('Ton nom', 'r.nom', profil.nom)}${champ('Activité', 'r.metier', profil.metier)}${champ('Adresse', 'r.adresse', profil.adresse)}<div class="duo">${champ('Téléphone', 'r.tel', profil.tel, { type: 'tel' })}${champ('E-mail', 'r.email', profil.email, { type: 'email' })}</div>${champ('SIREN ou SIRET', 'r.siret', profil.siret, { type: 'tel' })}<div class="err" id="eSiret"${e1 ? '' : ' hidden'}>Ce numéro ne passe pas le contrôle : vérifie la saisie.</div>${champ('Assurance : assureur, contrat, zone couverte', 'r.assurance', profil.assurance, { long: 1 })}
+      <h2>Mon entreprise</h2><div class="c">${champ('Nom de l’entreprise', 'r.raison', profil.raison)}${champ('Ton nom', 'r.nom', profil.nom)}${champ('Activité écrite sous le nom (facultatif)', 'r.metier', profil.metier, { ex: 'Rénovation tous corps d’état' })}${champ('Adresse', 'r.adresse', profil.adresse)}<div class="duo">${champ('Téléphone', 'r.tel', profil.tel, { type: 'tel' })}${champ('E-mail', 'r.email', profil.email, { type: 'email' })}</div>${champ('SIREN ou SIRET', 'r.siret', profil.siret, { type: 'tel' })}<div class="err" id="eSiret"${e1 ? '' : ' hidden'}>Ce numéro ne passe pas le contrôle : vérifie la saisie.</div>${champ('Assurance : assureur, contrat, zone couverte', 'r.assurance', profil.assurance, { long: 1 })}
         ${profil.logo ? `<div class="r"><img src="${profil.logo}" alt="Logo" style="height:64px;max-width:160px;object-fit:contain"><button class="b d" style="width:auto" data-a="supLogo">Retirer</button></div>` : '<button class="b t" data-a="logo">Ajouter mon logo</button>'}</div>
+      <h2>Mes métiers</h2><div class="c">${choixMetiers()}</div>
+      <h2>Liste de matériel par DeepSeek</h2><div class="c">${Ia.relie() ? '<div class="r"><b>Appli reliée à ton site</b><span class="et ok">Active</span></div><button class="b n" data-a="delier">Couper la liaison</button>' : '<p class="s">Relie l’appli à ton site : ta clé DeepSeek y est déjà et n’en sort pas.</p><button class="b" data-a="relier">Relier l’appli</button>'}<p class="s">DeepSeek reçoit seulement le métier, la prestation et tes précisions. Le nom, l’adresse et les coordonnées du client ne sont pas envoyés.</p></div>
       <h2>Mes prix</h2><div class="c">${champ('Taux journalier (7 h), en €', 'r.taux', profil.taux, { num: 1 })}<div><b>Déplacement</b>${puces('rDep', [['offert', 'Offert'], ['facture', 'Facturé'], ['aucun', 'Ne pas afficher']], profil.deplacement)}</div>${champ('Déplacement par jour de chantier, en €', 'r.deplacementTarif', profil.deplacementTarif, { num: 1 })}${champ('Numéro du prochain devis', 'r.prochain', profil.prochain, { num: 1 })}</div>
       <h2>Virement</h2><div class="c">${champ('Titulaire du compte', 'r.titulaire', profil.titulaire)}${champ('IBAN', 'r.iban', profil.iban)}<div class="err" id="eIban"${e2 ? '' : ' hidden'}>Cet IBAN ne passe pas le contrôle : vérifie la saisie.</div>${champ('BIC', 'r.bic', profil.bic)}</div>
       <h2>Textes</h2><div class="c">${champ('Message envoyé avec le devis', 'r.message', profil.message, { long: 1 })}${champ('Mentions ajoutées en fin de devis', 'r.mentions', profil.mentions, { long: 1 })}</div>
       <h2>Sauvegarde</h2><div class="c"><p class="s">Tes devis sont seulement sur ce téléphone. Fais une sauvegarde de temps en temps et range-la ailleurs, par exemple sur ton Drive.</p><button class="b" data-a="sauvegarde">Sauvegarder mes données</button><button class="b n" data-a="restaurer">Restaurer une sauvegarde</button></div></main>` + onglets('reglages'); }
 };
+const choixMetiers = () => `<b>Tes métiers</b><p class="s">Ils passent en premier. Les autres restent disponibles.</p><div class="pu">${Catalogue.METIERS.map(([k, ic, n]) => `<button data-a="monMetier" data-v="${k}" aria-pressed="${profil.metiers.includes(k)}">${ic} ${esc(n)}</button>`).join('')}</div>`;
 function detail(p, c) { return `${duree(p.heures)}, matériel ${euros(c.materiel)}${c.sansPrix ? `<br><span class="et att">${pluriel(c.sansPrix, 'ligne')} sans prix</span>` : ''}`; }
 function pied(c) { return `<div class="r b0"><span class="s">Total</span><span class="px" style="font-size:22px">${euros(c.total)}</span></div>`; }
 function cartePresta(p, i, c, fige) {
@@ -210,6 +256,8 @@ function alertes() {
   if (!profil.siret || !Calc.siretValide(profil.siret)) a.push('SIREN ou SIRET absent ou incorrect dans Réglages.');
   if (!profil.adresse) a.push('Ton adresse manque dans Réglages.');
   if (!profil.assurance) a.push('Ton assurance manque dans Réglages.');
+  const hors = profil.metiers.length ? [...new Set(d.prestations.map((p) => (p.metier === undefined ? 'elec' : p.metier)))].filter((k) => k && !profil.metiers.includes(k)).map(nomMetier) : [];
+  if (hors.length) a.push('Hors de tes métiers habituels : ' + hors.join(' ; ') + '. Vérifie que ton assurance couvre ces travaux.');
   if (profil.iban && !Calc.ibanValide(profil.iban)) a.push('Ton IBAN ne passe pas le contrôle.');
   return a.length ? `<div class="c"><span class="et att">À vérifier avant l’envoi</span>${a.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : '';
 }
@@ -249,6 +297,23 @@ function confirmer(titre, texte, bouton, suite) { feuille(`<h3>${esc(titre)}</h3
 function demander(titre, val, bouton, suite) { feuille(`<h3>${esc(titre)}</h3><input type="text" id="rep" value="${esc(val)}" aria-label="${esc(titre)}"><button class="b p" id="oui">${esc(bouton)}</button><button class="b n" data-a="fermer">Annuler</button>`, () => { $('#rep').focus(); $('#oui').onclick = () => { const t = $('#rep').value.trim(); fermer(); suite(t); }; }); }
 let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); }
 
+// Liste proposée par DeepSeek : rien n'entre dans le devis sans l'accord de l'artisan, et le prix reste à saisir.
+function compterListe(p) { const n = p.propose.l.filter((l) => l.on).length, b = $('#oui'); b.textContent = n ? 'Ajouter ' + pluriel(n, 'ligne') : 'Ne rien ajouter'; }
+function montrerListe(p) {
+  const groupe = (t, petit) => { const g = p.propose.l.map((l, i) => [l, i]).filter(([l]) => l.petit === petit); return g.length ? `<b>${t}</b><div>${g.map(([l, i]) => coche('cocheM', i, court(l.qte) + (l.u ? ' ' + l.u : '') + ' · ' + l.d, l.on)).join('')}</div>` : ''; };
+  feuille(`<h3>Matériel proposé par DeepSeek</h3><p>Relis les quantités : l’IA peut se tromper. Les prix restent à saisir.</p>${groupe('Matériel', false)}${groupe('Petites fournitures', true)}${p.propose.h.length ? `<div class="c"><span class="et att">À vérifier</span>${p.propose.h.map((h) => `<div class="s">${esc(h)}</div>`).join('')}</div>` : ''}<button class="b p" id="oui"></button><button class="b n" id="autre">Demander une autre liste</button>`, () => {
+    compterListe(p);
+    $('#autre').onclick = () => { delete p.propose; fermer(); sauver(); ACT.ia(); };
+    $('#oui').onclick = () => {
+      const pris = p.propose.l.filter((l) => l.on);
+      // Les lignes de départ jamais touchées laissent la place à la liste.
+      if (pris.length) p.materiel = p.materiel.filter((l) => !(l.auto && l.auto === l.d && l.pu == null && l.qte === 1 && !l.client));
+      const deja = new Set(p.materiel.map((l) => sansAccent(l.d)));
+      for (const l of pris) if (!deja.has(sansAccent(l.d))) p.materiel.push({ d: l.d, qte: l.qte, u: l.u, pu: null, client: false });
+      delete p.propose; fermer(); sauver(); rafraichir(); if (pris.length) toast('Matériel ajouté. Il reste les prix à saisir.');
+    }; });
+}
+
 // ---------- Actions
 const num2 = (v) => Number(v);
 const ACT = {
@@ -261,9 +326,30 @@ const ACT = {
   versTravaux() { if (vue.modif) return retour(); aller('travaux'); },
   versDevis() { aller('devis'); },
   choisir: () => aller('choisir'),
-  ajouterCat(v) { const p = ajouterPrestation(Catalogue.C.find((m) => m.id === v)); aller('prestation', { p: p.id }, true); },
-  ajouterModele(v) { const p = ajouterPrestation(modeles.find((m) => m.id === v)); aller('prestation', { p: p.id }, true); },
-  ajouterLibre() { const t = $('#libre').value.trim(); if (!t) return toast('Écris d’abord la prestation.'); const p = ajouterPrestation(null, t); aller('prestation', { p: p.id }, true); },
+  metier: (v) => aller('choisir', { metier: v }),
+  monMetier(v) { profil.metiers = profil.metiers.includes(v) ? profil.metiers.filter((x) => x !== v) : profil.metiers.concat(v); garder('profil.json', profil); rafraichir(); },
+  relier() { feuille('<h3>Relier l’appli à ton site</h3><p>1. Ouvre ton espace Devis IA, page Téléphone, puis touche « Créer un code ».<br>2. Recopie ici les 8 chiffres.</p><button class="b" id="site">Ouvrir mon site</button><input type="text" inputmode="numeric" id="code" maxlength="10" placeholder="0000 0000" aria-label="Code à 8 chiffres" autocomplete="off"><div class="err" id="eCode" hidden></div><button class="b p" id="oui">Relier</button><button class="b n" data-a="fermer">Annuler</button>', () => {
+    $('#site').onclick = () => Ia.site();
+    $('#oui').onclick = async () => { const c = $('#code').value.replace(/\D/g, ''), b = $('#oui'), dire = (t) => { const z = $('#eCode'); if (z) { z.textContent = t; z.hidden = false; b.disabled = false; b.textContent = 'Relier'; } };
+      if (c.length !== 8) return dire('Le code a 8 chiffres.'); b.disabled = true; b.textContent = 'Liaison en cours…';
+      const r = await appelerIa({ action: 'relier', code: c });
+      if (r.code === 200 && Ia.relie()) { fermer(); rafraichir(); toast('Appli reliée à ton site.'); } else dire(r.code === 403 ? 'Code faux ou expiré. Crée un nouveau code sur ton site.' : r.code === 404 ? 'Cette page n’existe pas encore sur ton site : la mise à jour du site reste à faire.' : erreurIa(r)); }; }); },
+  delier() { confirmer('Couper la liaison ?', 'DeepSeek ne proposera plus de matériel. Tu pourras relier l’appli avec un nouveau code.', 'Couper', () => { Ia.oublier(); rafraichir(); }); },
+  async ia() { const p = presta(), x = d;
+    if (p.propose) return montrerListe(p);
+    if (!Ia.relie()) return ACT.relier();
+    if (!p.titre.trim()) return toast('Écris d’abord l’intitulé de la prestation.');
+    Object.defineProperty(p, 'attente', { value: true, configurable: true, enumerable: false }); rafraichir();
+    const r = await appelerIa(demandeMateriel(p, x)); delete p.attente;
+    const ici = d === x && vue.nom === 'prestation' && vue.p === p.id;
+    if (r.code === 200 && Array.isArray(r.j.materiel)) { p.propose = { l: r.j.materiel.map((m) => ({ d: String(m.designation || ''), qte: Number(m.qte) || 1, u: String(m.unite || ''), petit: !!m.petit, on: true })).filter((m) => m.d), h: (r.j.hypotheses || []).map(String) };
+      x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x);
+      if (ici) { rafraichir(); if ($('#voile').hidden) montrerListe(p); } else toast('Liste de matériel prête : ' + p.titre + '.');
+    } else { if (r.code === 401) { Ia.oublier(); toast('Ce téléphone n’est plus relié à ton site. Relie-le à nouveau.'); } else toast(erreurIa(r)); if (ici) rafraichir(); } },
+  cocheM(v, b) { const l = presta().propose.l[+v]; l.on = !l.on; b.setAttribute('aria-checked', l.on); compterListe(presta()); },
+  ajouterCat(v) { const p = ajouterPrestation(Catalogue.C.find((m) => m.id === v)); ouvrirAjout(p); },
+  ajouterModele(v) { const p = ajouterPrestation(modeles.find((m) => m.id === v)); ouvrirAjout(p); },
+  ajouterLibre() { const t = $('#libre').value.trim(); if (!t) return toast('Écris d’abord la prestation.'); const p = ajouterPrestation(null, t); ouvrirAjout(p); },
   modifier: (v) => aller('prestation', { p: v }),
   modifClient: () => aller('client', { modif: 1 }),
   rep(v, b) { const q = presta().questions[b.dataset.i]; q.rep = q.rep === v ? '' : v; sauver(); rafraichir(); },
@@ -289,7 +375,7 @@ const ACT = {
       const fin = () => { x.legende = $('#leg').value.trim(); fermer(); sauver(); rafraichir(); };
       $('#ok').onclick = fin; $('#pdf').onclick = () => { x.on = x.on === false; fin(); };
       $('#sup').onclick = () => { p.photos = p.photos.filter((y) => y !== x); fermer(); sauver(); nettoyerPhotos([v]); rafraichir(); }; }); },
-  modele() { const p = presta(); const m = { id: uid(), ic: p.ic, titre: p.titre, heures: p.heures, forfait: p.forfait, note: p.note, percage: p.percage, tableau: p.tableau, taches: p.taches.filter(Boolean), questions: p.questions.map((q) => ({ q: q.q, choix: q.choix })), materiel: copie(p.materiel), reserves: d.reserves.filter((r) => r.src === p.id && r.on).map((r) => r.txt) };
+  modele() { const p = presta(); const m = { id: uid(), ic: p.ic, metier: p.metier, titre: p.titre, heures: p.heures, forfait: p.forfait, note: p.note, percage: p.percage, tableau: p.tableau, taches: p.taches.filter(Boolean), questions: p.questions.map((q) => ({ q: q.q, choix: q.choix })), materiel: copie(p.materiel), reserves: d.reserves.filter((r) => r.src === p.id && r.on).map((r) => r.txt) };
     const k = modeles.findIndex((x) => x.titre === m.titre); if (k >= 0) { m.id = modeles[k].id; modeles[k] = m; } else modeles.unshift(m); if (garder('modeles.json', modeles)) toast(k >= 0 ? 'Modèle mis à jour.' : 'Modèle enregistré.'); },
   supModele(v) { confirmer('Supprimer ce modèle ?', 'Les devis déjà faits ne changent pas.', 'Supprimer', () => { modeles = modeles.filter((m) => m.id !== v); garder('modeles.json', modeles); rafraichir(); }); },
   supPresta() { const p = presta(); confirmer('Supprimer « ' + p.titre + ' » ?', 'Ses photos et ses réserves partent avec elle.', 'Supprimer', () => { d.prestations = d.prestations.filter((x) => x !== p); Reserves.accorder(d); sauver(); nettoyerPhotos(p.photos.map((x) => x.id)); retour(); }); },
@@ -305,7 +391,7 @@ const ACT = {
   statut(v) { d.statut = v; sauver(); rafraichir(); },
   version() { const a = d; d = Object.assign(copie(a), { id: uid(), version: a.version + 1, statut: 'brouillon', date: aujourdhui() }); a.statut = 'remplace'; garder('devis-' + a.id + '.json', a); sauver(); toast('Version ' + d.version + ' créée. La version ' + a.version + ' est conservée.'); rendre(); },
   dupliquer() { const a = d; nouveauDevis(); const b = copie(a); Object.assign(d, { titre: b.titre, annee: b.annee, prestations: b.prestations, reserves: b.reserves, prepare: b.prepare, acomptePct: b.acomptePct, deplacement: b.deplacement, deplacementTarif: b.deplacementTarif });
-    d.prestations.forEach((p) => { p.photos = []; p.questions.forEach((q) => { q.rep = ''; }); }); sauver(); pile = [{ nom: 'accueil' }]; vue = { nom: 'client' }; rendre(); toast('Copie créée au taux de ' + euros(d.taux) + '. Indique le nouveau client.'); },
+    d.prestations.forEach((p) => { p.photos = []; p.questions.forEach((q) => { q.rep = ''; }); delete p.propose; }); sauver(); pile = [{ nom: 'accueil' }]; vue = { nom: 'client' }; rendre(); toast('Copie créée au taux de ' + euros(d.taux) + '. Indique le nouveau client.'); },
   supDevis() { confirmer('Supprimer ce devis ?', 'Le devis ' + d.numero + ' et ses photos seront effacés de ce téléphone.', 'Supprimer', () => { const a = d; clearTimeout(minuterie); minuterie = null; Disque.supprimer('devis-' + a.id + '.json'); tous = tous.filter((x) => x !== a); nettoyerPhotos(a.prestations.flatMap((p) => p.photos.map((x) => x.id))); racine('accueil'); }); },
   apercu: () => aller('apercu'),
   partager() { if (!pdfPret) return toast('Le PDF n’est pas prêt.');
@@ -332,11 +418,13 @@ document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]
 $('#voile').addEventListener('click', (e) => { if (e.target.id === 'voile') fermer(); });
 document.addEventListener('input', (e) => {
   const t = e.target;
+  if (t.id === 'libre') { vue.cherche = t.value; $('#resultats').innerHTML = VUES.resultats(); return; }
   if (t.id === 'cherche') { vue.cherche = t.value; const x = document.createElement('div'); x.innerHTML = VUES.accueil(); $('#liste').innerHTML = $('#liste', x).innerHTML; return; }
   if (!t.dataset.m) return;
   const c = t.dataset.m.split('.'), base = { o: () => presta(), d: () => d, r: () => profil }[c.shift()](), fin = c.pop();
   let o = base; for (const k of c) o = o[k];
   if (t.dataset.n) { const n = nombre(t.value); t.style.borderColor = t.value.trim() && n === null ? 'var(--rouge)' : ''; o[fin] = n === null ? (t.dataset.n === 'nul' ? null : 0) : n; } else o[fin] = t.value;
+  if (fin === 'd' && o.auto && o.d !== o.auto) delete o.auto;
   if (t.dataset.m[0] === 'r') { garder('profil.json', profil);
     if (fin === 'siret') $('#eSiret').hidden = !t.value || Calc.siretValide(t.value); if (fin === 'iban') $('#eIban').hidden = !t.value || Calc.ibanValide(t.value); }
   else bientot();

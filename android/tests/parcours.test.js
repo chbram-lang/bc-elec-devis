@@ -8,6 +8,13 @@ let ko = 0; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' :
   p.on('pageerror', (e) => erreurs.push(e.message)); p.on('console', (m) => m.type() === 'error' && erreurs.push(m.text()));
   p.on('request', (r) => { if (/^https?:/.test(r.url())) reseau.push(r.url()); });
   p.setDefaultTimeout(5000);
+  // Faux site : la vraie liaison passe par Android (MainActivity.demanderAuSite), jamais par la page.
+  await p.addInitScript(() => { window.envois = []; window.repIa = null; let lie = localStorage.getItem('lie') === '1';
+    window.IaEssai = { relie: () => lie, site() {}, oublier() { lie = false; localStorage.removeItem('lie'); },
+      appeler(id, q) { envois.push(q); const rep = (c, j) => setTimeout(() => reponseIa(id, c, typeof j === 'string' ? j : JSON.stringify(j)), 60);
+        if (q.action === 'relier') { if (q.code !== '12345678') return rep(403, { err: 'code' }); lie = true; localStorage.setItem('lie', '1'); return rep(200, {}); }
+        if (repIa) return rep(...repIa);
+        rep(200, { materiel: [{ designation: 'Baignoire acrylique 170 × 70 cm', qte: 1, unite: 'u', petit: false }, { designation: 'Tube PVC Ø 40', qte: 2.5, unite: 'm', petit: false }, { designation: 'Mastic silicone sanitaire', qte: 1, unite: 'cartouche', petit: true }], hypotheses: ['Évacuation existante réutilisable'] }); } }; });
   const vue = async (n) => {
     await p.screenshot({ path: path.join(sortie, n + '.png') });
     const x = await p.evaluate(() => ({ deb: document.documentElement.scrollWidth > innerWidth || document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth,
@@ -19,11 +26,11 @@ let ko = 0; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' :
   const total = async (s) => (await p.locator(s).first().innerText()).replace(/\s/g, ' ');
 
   await p.goto('file://' + path.join(__dirname, '../assets/index.html')); await vue('01-bienvenue');
-  await met('r.prochain', '14'); await act('commencer'); await vue('02-accueil-vide');
+  t('neutre au départ : aucun métier imposé', await p.evaluate(() => profil.metier === '' && !profil.metiers.length)); await met('r.raison', 'Entreprise Essai'); await met('r.prochain', '14'); await act('monMetier', 'elec'); await act('commencer'); await vue('02-accueil-vide');
   await act('onglet', 'reglages'); for (const [k, v] of Object.entries({ nom: 'Jean Essai', adresse: '1 rue de l’Exemple, 13000 Ville', tel: '06 00 00 00 00', email: 'essai@example.com', siret: '732 829 321', assurance: 'Assureur Exemple, contrat 000, France', titulaire: 'Jean Essai', iban: 'FR14 2004 1010 0505 0001 3M02 606' })) await met('r.' + k, v);
   t('SIRET faux signalé', await p.locator('#eSiret').isVisible()); await met('r.siret', '732829320'); t('SIRET juste accepté', await p.locator('#eSiret').isHidden()); await vue('03-reglages');
   await act('onglet', 'accueil'); await act('nouveau'); await met('d.client.nom', 'DURAND Élodie'); await met('d.client.adresse', '12 chemin des Pins, 13105 Mimet'); await met('d.client.email', 'client@example.com'); await act('annee', 'Avant 1997'); await met('d.titre', 'Éclairage du jardin et mise en sécurité'); await vue('04-client');
-  await act('versTravaux'); await act('choisir'); await vue('05-choisir'); await act('ajouterCat', 'cable');
+  await act('versTravaux'); await act('choisir'); await vue('05-choisir'); await act('metier', 'elec'); await vue('05b-metier'); await act('ajouterCat', 'cable');
   await act('rep', 'Le client'); await act('repAutre'); await p.fill('#rep', '70 m environ'); await tap('#oui'); await act('heures', '14'); await act('h+'); await act('h-');
   await met('o.materiel.0.qte', '70'); await met('o.materiel.0.pu', '2,40'); await met('o.materiel.1.pu', '56'); await met('o.materiel.2.pu', '28'); await act('supMat', '3');
   t('prix en direct : 2 j × 320 + 252 = 892,00 €', (await total('#prix')) === '892,00 €', await total('#prix')); await vue('06-prestation');
@@ -33,8 +40,8 @@ let ko = 0; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' :
   t('photo réduite à 1 400 px', await p.evaluate(async () => { const i = new Image(); i.src = Disque.lire(Disque.lister().find((n) => n.startsWith('photo-'))); await i.decode(); return i.width === 1400; }));
   await act('modele'); await tap('footer [data-a="retour"]');
   await act('choisir'); await p.fill('#libre', 'Remplacer 3 prises <salon> & couloir'); await act('ajouterLibre'); await act('heures', '3.5'); await met('o.forfait', '2,5944'); await tap('footer [data-a="retour"]');
-  await act('choisir'); await act('ajouterCat', 'terre'); await act('offert'); await met('o.valeurOfferte', '150'); await tap('footer [data-a="retour"]');
-  await act('choisir'); await act('ajouterCat', 'portail'); await act('option'); await act('heures', '7'); await tap('footer [data-a="retour"]'); await vue('07-travaux');
+  await act('choisir'); await act('metier', 'elec'); await act('ajouterCat', 'terre'); await act('offert'); await met('o.valeurOfferte', '150'); await tap('footer [data-a="retour"]');
+  await act('choisir'); await p.fill('#libre', 'portail'); await act('ajouterCat', 'portail'); await act('option'); await act('heures', '7'); await tap('footer [data-a="retour"]'); await vue('07-travaux');
   await act('versDevis'); const attendu = '1 054,59 €'; t('total = 892,00 + 162,59, offert et option exclus', (await total('main .c .px[style]')) === attendu, await total('main .c .px[style]')); await vue('08-devis');
   await act('deplacement', 'facture'); t('déplacement facturé : 3 jours entamés = 150 €', (await total('main .c .px[style]')) === '1 204,59 €', await total('main .c .px[style]')); await act('deplacement', 'offert');
   await act('reserves'); const res = await p.locator('main').innerText(); t('réserves amiante et tableau proposées', res.includes('amiante') && res.includes('Aucune intervention sur le tableau')); await p.fill('#ajout', 'Réserve ajoutée à la main.'); await act('ajReserve'); await vue('09-reserves'); await tap('footer [data-a="retour"]');
@@ -52,11 +59,27 @@ let ko = 0; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' :
   await act('onglet', 'reglages'); const [dl2] = await Promise.all([p.waitForEvent('download'), act('sauvegarde')]); const sv = path.join(sortie, 'sauvegarde.json'); await dl2.saveAs(sv);
   await p.evaluate(() => localStorage.clear()); await p.reload(); await act('commencer'); await act('onglet', 'reglages'); const [c2] = await Promise.all([p.waitForEvent('filechooser'), act('restaurer')]); await c2.setFiles(sv); await tap('#oui');
   t('sauvegarde restaurée à l’identique', await p.evaluate(() => tous.length === 1 && modeles.length === 1 && profil.prochain === 15 && tous[0].client.nom === 'DURAND Élodie' && Disque.lister().some((n) => n.startsWith('photo-'))));
+  // Tous corps de métier et matériel demandé à DeepSeek
+  await p.evaluate(() => { nouveauDevis({ nom: 'MARTIN Paul', adresse: '8 rue des Lilas, 13120 Gardanne' }); aller('travaux'); });
+  await act('choisir'); t('14 métiers proposés', (await p.locator('[data-a="metier"]').count()) === 14); await p.fill('#libre', 'remplacer la baignoire'); await vue('13-recherche');
+  t('recherche dans tous les métiers', /baignoire/i.test(await p.locator('[data-a="ajouterCat"]').first().innerText()), await p.locator('#resultats').innerText());
+  await tap('[data-a="ajouterCat"]'); await met('o.titre', 'Remplacer la baignoire de M. Martin, 8 rue des Lilas, 06 12 34 56 78');
+  await act('ia'); await vue('14-relier'); await p.fill('#code', '0000 0000'); await tap('#oui'); await p.waitForSelector('#eCode:not([hidden])'); t('mauvais code expliqué', (await p.innerText('#eCode')).includes('Code faux'));
+  await p.fill('#code', '1234 5678'); await tap('#oui'); await p.waitForFunction(() => document.querySelector('#voile').hidden);
+  await act('ia'); await p.waitForSelector('#voile .ck'); await p.waitForTimeout(300); await vue('15-materiel');
+  const env = await p.evaluate(() => envois[envois.length - 1]); t('rien sur le client dans la demande', env.metier === 'Plomberie, sanitaire' && !/martin|lilas|gardanne|13120|06 12/i.test(JSON.stringify(env)) && Object.keys(env).join() === 'action,metier,prestation,precisions', env);
+  t('ni lien ni prix dans la liste', !/https?:|www\.|€/.test(await p.innerText('#voile'))); await tap('#voile [data-a="cocheM"][data-v="1"]'); await tap('#oui');
+  t('matériel ajouté sans prix, lignes de départ remplacées', await p.evaluate(() => { const m = presta().materiel; return m.length === 2 && m[0].d.startsWith('Baignoire') && m.every((l) => l.pu === null); }), await p.evaluate(() => presta().materiel)); await vue('16-materiel-ajoute');
+  for (const [c, j, mot] of [[429, { err: 'quota' }, 'limite'], [502, { err: 'solde' }, 'crédit'], [0, '', 'connexion'], [500, '<html>', '500'], [401, { err: 'jeton' }, 'plus relié']]) { await p.evaluate((x) => { repIa = x; }, [c, j]); await act('ia'); await p.waitForFunction((x) => document.querySelector('#toast').textContent.includes(x) && !presta().attente, mot).then(() => t('erreur ' + c + ' expliquée', true), async () => t('erreur ' + c + ' expliquée', false, await p.innerText('#toast'))); }
+  t('téléphone retiré du site : liaison coupée', await p.evaluate(() => !Ia.relie()));
+  await tap('footer [data-a="retour"]'); await act('versDevis'); t('hors métiers : assurance à vérifier', (await p.evaluate(() => String(alertes()))).includes('assurance')); t('pas de réserve « tableau » sans électricité', await p.evaluate(() => !JSON.stringify(d.reserves).includes('tableau électrique') && !JSON.stringify(d.reserves).includes('sur le tableau')), await p.evaluate(() => d.reserves));
+  t('sauvegarde sans secret de liaison', await p.evaluate(() => !Disque.lister().some((n) => /jeton|liaison/.test(n))));
+  await p.evaluate(() => { tous.filter((x) => x.client.nom.startsWith('MARTIN')).forEach((x) => Disque.supprimer('devis-' + x.id + '.json')); });
   await p.reload(); t('données retrouvées après redémarrage', (await p.locator('main').innerText()).includes('DURAND'));
   await act('ouvrir'); t('retour Android : écran précédent, puis sortie', await p.evaluate(() => retour() === true && vue.nom === 'accueil' && retour() === false));
   // Très long devis : pagination
   const n = await p.evaluate(() => { nouveauDevis({ nom: 'LONG' }); for (let i = 0; i < 3; i++) Catalogue.C.forEach((m) => { const q = ajouterPrestation(m); q.heures = 7; q.photos = tous.find((x) => x.client.nom.startsWith('DURAND')).prestations[0].photos; }); const r = fabriquer(); const a = document.createElement('a'); a.href = r.doc.output('datauristring'); a.download = 'long.pdf'; a.click(); return r.pages; });
-  const dl3 = await p.waitForEvent('download').catch(() => null); t('devis de 48 prestations paginé', n > 8, n);
+  const dl3 = await p.waitForEvent('download').catch(() => null); t('très long devis paginé', n > 8, n);
   t('aucune erreur JavaScript', !erreurs.length, erreurs); t('aucune requête réseau', !reseau.length, reseau);
   await nav.close(); console.log('Captures : ' + sortie); process.exit(ko ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

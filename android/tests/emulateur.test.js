@@ -26,6 +26,9 @@ const devant = () => adb('shell', 'dumpsys', 'activity', 'activities').split('\n
   t('total affiché 892,00 €', (await a.js('document.body.innerText')).replace(/\s/g, ' ').includes('892,00 €'));
   await a.js('ACT.apercu(); 1'); const im = await attendre(() => a.js(`(async () => { const i = [...document.querySelectorAll('#pages img')]; if (!i.length) return ''; await i[0].decode(); return i.length + ' × ' + i[0].naturalWidth; })()`), 20);
   t('PDF rendu par Android', im === '2 × 1100' || im === '1 × 1100', im);
+  // Le vrai site doit répondre (404 avant sa mise à jour, 401 après) ; aucune donnée n'est envoyée.
+  const rep = await a.js(`appelerIa({ action: 'materiel' }).then((r) => r.code)`); t('le site répond à l’appli', rep === 404 || rep === 401, rep); console.log('::notice::code du site : ' + rep);
+  t('non reliée au départ', await a.js('Ia.relie() === false')); t('les écrans restent sans accès au réseau', await a.js(`fetch('https://bc-elec-domotique.fr/').then(() => false, () => true)`));
   a.fin(); adb('shell', 'am', 'force-stop', PAQ); lancer(); a = await brancher();
   t('devis, accents et photo retrouvés après arrêt forcé', await a.js(`tous.length === 1 && tous[0].client.nom === 'DURAND Élodie' && Disque.lire('photo-' + tous[0].prestations[0].photos[0].id + '.txt').startsWith('data:image/jpeg')`));
   await a.js(`ACT.ouvrir(tous[0].id); ACT.apercu(); 1`); await dodo(4000);

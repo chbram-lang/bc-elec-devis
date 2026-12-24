@@ -25,12 +25,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 /** Affiche les écrans (dossier assets) et leur donne accès aux fichiers, au partage et à l'appareil photo. */
 public class MainActivity extends Activity {
     private static final int CHOISIR = 1, ENREGISTRER = 2;
+    private static final String SITE = "https://bc-elec-domotique.fr/gestion-bc/devis-app/";
     private WebView web;
     private ValueCallback<Uri[]> attente;
     private byte[] aEcrire;
@@ -115,6 +120,44 @@ public class MainActivity extends Activity {
         return f;
     }
 
+    /** Jeton de liaison avec le site : rangé à part, jamais transmis aux écrans ni aux sauvegardes. */
+    private AtomicFile fichierJeton() { return new AtomicFile(new File(getFilesDir(), "liaison")); }
+    private String jeton() { try { return new String(fichierJeton().readFully(), StandardCharsets.UTF_8); } catch (Exception e) { return ""; } }
+    private void garderJeton(String j) throws Exception {
+        AtomicFile f = fichierJeton();
+        FileOutputStream s = f.startWrite();
+        try { s.write(j.getBytes(StandardCharsets.UTF_8)); f.finishWrite(s); } catch (Exception e) { f.failWrite(s); throw e; }
+    }
+    private void demanderAuSite(final String id, String corps) {
+        int code = 0;
+        String texte = "";
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(SITE + "api.php").openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(180000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            String j = jeton();
+            if (!j.isEmpty()) c.setRequestProperty("X-Appli-Jeton", j);
+            try (OutputStream o = c.getOutputStream()) { o.write(corps.getBytes(StandardCharsets.UTF_8)); }
+            int recu = c.getResponseCode();
+            InputStream e = recu < 400 ? c.getInputStream() : c.getErrorStream();
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            if (e != null) { byte[] t = new byte[8192]; int n; while ((n = e.read(t)) > 0 && b.size() < 200000) b.write(t, 0, n); }
+            texte = new String(b.toByteArray(), StandardCharsets.UTF_8);
+            if (recu == 200) {
+                JSONObject r = new JSONObject(texte);
+                if (r.has("jeton")) { garderJeton(r.getString("jeton")); texte = "{}"; }
+            }
+            code = recu;
+        } catch (Exception e) { texte = ""; } finally { if (c != null) c.disconnect(); }
+        final String js = "window.reponseIa(" + JSONObject.quote(id) + "," + code + "," + JSONObject.quote(texte).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + ")";
+        runOnUiThread(new Runnable() { @Override public void run() { if (!isDestroyed()) web.evaluateJavascript(js, null); } });
+    }
+
     /** Fonctions appelées par les écrans. */
     private class Pont {
         private AtomicFile fichier(String nom) {
@@ -138,6 +181,14 @@ public class MainActivity extends Activity {
             String[] n = new File(getFilesDir(), "donnees").list();
             if (n != null) for (String x : n) if (x.matches("[a-z0-9-]+\\.(json|txt)")) l.put(x);
             return l.toString();
+        }
+        @JavascriptInterface public boolean relie() { return !jeton().isEmpty(); }
+        @JavascriptInterface public void oublier() { fichierJeton().delete(); }
+        @JavascriptInterface public void appeler(final String id, final String corps) { new Thread(new Runnable() { @Override public void run() { demanderAuSite(id, corps); } }).start(); }
+        @JavascriptInterface public void ouvrirSite() {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SITE + "relier.php"))); } catch (ActivityNotFoundException e) { dire("Aucun navigateur n’est disponible."); }
+            } });
         }
         /** Rend chaque page du PDF en image, pour l'aperçu. */
         @JavascriptInterface public String pages(String b64) {

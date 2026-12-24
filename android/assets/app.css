@@ -1,4 +1,6 @@
 :root{--bleu:#0F2A43;--jaune:#F5B301;--fond:#F3F5F7;--ligne:#D9E0E7;--encre:#14202B;--gris:#4A5968;--rouge:#A12315;--vert:#14613A;color-scheme:light}
+.b:disabled{opacity:.6}
+#resultats>*+*{margin-top:10px}#resultats h2{margin-top:20px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%}
 body{background:var(--fond);color:var(--encre);font:16px/1.4 Roboto,system-ui,sans-serif;overflow:hidden}

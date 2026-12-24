@@ -73,7 +73,7 @@ function dv_flash(?string $m = null): ?string {
 function dv_head(string $title): void {
     adm_head($title); adm_nav('devisia');
     echo '<p class="bar"><a class="btn" href="/gestion-bc/devis-app/assistant.php">Nouveau devis</a><a class="btn g" href="/gestion-bc/devis-app/">Mes devis</a><a class="btn g" href="/gestion-bc/devis-app/profil.php">Profil</a><a class="btn g" href="/gestion-bc/devis-app/logos.php">Logo</a>'
-       . '<a class="btn g" href="/gestion-bc/devis-app/documents.php">Documents</a><a class="btn g" href="/gestion-bc/devis-app/cle-ia.php">Clé IA</a><a class="btn g" href="/gestion-bc/devis-app/test-ia.php">Test IA</a><a class="btn g" href="/gestion-bc/devis-app/test-devis.php">Test devis</a><a class="btn g" href="/gestion-bc/devis-app/sante.php">Santé</a></p>';
+       . '<a class="btn g" href="/gestion-bc/devis-app/documents.php">Documents</a><a class="btn g" href="/gestion-bc/devis-app/relier.php">Téléphone</a><a class="btn g" href="/gestion-bc/devis-app/cle-ia.php">Clé IA</a><a class="btn g" href="/gestion-bc/devis-app/test-ia.php">Test IA</a><a class="btn g" href="/gestion-bc/devis-app/test-devis.php">Test devis</a><a class="btn g" href="/gestion-bc/devis-app/sante.php">Santé</a></p>';
     $f = dv_flash();
     if ($f) { echo '<p class="ok">' . e($f) . '</p>'; }
 }

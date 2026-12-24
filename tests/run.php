@@ -334,5 +334,7 @@ $adm->req($AS, ['csrf' => $adm->csrf($AS . '?id=' . $wid . '&v=m'), 'id' => $wid
 t('matériel : prix saisi à la main enregistré sur la ligne', str_contains($adm->req($E . '?id=' . $wid . '&mode=expert')['body'], '12,5'));
 t('matériel : écran des photos, liste des photos accumulées', str_contains($adm->req($AS . '?id=' . $wid)['body'], 'id="wlist"'));
 
+require __DIR__ . '/appli.php';
+
 echo "\n$ok réussis, $ko échecs" . ($skip ? ", $skip ignoré(s)" : '') . "\n";
 proc_terminate($proc); proc_terminate($fake); proc_terminate($shop); rmrf($T); exit($ko ? 1 : 0);
