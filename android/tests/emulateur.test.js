@@ -11,7 +11,9 @@ async function brancher() {
   const [page] = await attendre(async () => (await (await fetch('http://127.0.0.1:9333/json')).json()).filter((x) => x.url.includes('index.html')));
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, non) => { ws.onopen = ok; ws.onerror = non; });
   let n = 0; const att = {}; ws.onmessage = (m) => { const x = JSON.parse(m.data); if (att[x.id]) att[x.id](x); };
-  return { fin: () => ws.close(), js: (expression) => new Promise((ok, non) => { const id = ++n; att[id] = (x) => (x.result && x.result.exceptionDetails ? non(new Error(JSON.stringify(x.result.exceptionDetails))) : ok(x.result.result.value)); ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } })); }) };
+  const js = (expression) => new Promise((ok, non) => { const id = ++n; att[id] = (x) => (x.result && x.result.exceptionDetails ? non(new Error(JSON.stringify(x.result.exceptionDetails))) : ok(x.result.result.value)); ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } })); });
+  if (!await attendre(() => js("document.readyState === 'complete' && typeof ACT === 'object'"), 60)) throw new Error('écrans non chargés : ' + await js('document.readyState + document.documentElement.outerHTML.slice(0, 900)'));
+  return { js, fin: () => ws.close() };
 }
 const lancer = () => adb('shell', 'am', 'start', '-W', '-n', PAQ + '/.MainActivity');
 const devant = () => adb('shell', 'dumpsys', 'activity', 'activities').split('\n').filter((l) => /ResumedActivity/.test(l)).join(' ');
