@@ -5,6 +5,7 @@ declare(strict_types=1);
 const DV_APPLI_CODE_MIN = 10;      // durée de vie du code, en minutes
 const DV_APPLI_ESSAIS = 5;         // codes faux avant annulation
 const DV_APPLI_PAR_JOUR = 100;     // demandes à l'IA par jour, tous téléphones confondus
+const DV_APPLI_ARTICLES_PAR_JOUR = 200; // tarifs publics cherchés par jour
 
 function dv_appli_base(): string { $b = getenv('DV_BASE'); return ($b !== false && $b !== '') ? $b : __DIR__ . '/../../../bc-data/devis'; }
 // Lit et modifie l'état sous verrou. $f reçoit l'état par référence ; sa valeur de retour est rendue.
@@ -40,11 +41,13 @@ function dv_appli_connu(string $jeton): bool {
     $h = hash('sha256', $jeton);
     return dv_appli_etat(static function (array &$e) use ($h): bool { foreach ($e['tel'] as $t) { if (hash_equals($t['h'], $h)) { return true; } } return false; });
 }
-function dv_appli_quota(): bool {
-    return dv_appli_etat(static function (array &$e): bool {
+// $articles : tarifs demandés, comptés en plus de la demande. Une demande qui dépasserait un plafond est refusée en entier.
+function dv_appli_quota(int $articles = 0): bool {
+    return dv_appli_etat(static function (array &$e) use ($articles): bool {
         $j = date('Y-m-d'); if (($e['jour']['d'] ?? '') !== $j) { $e['jour'] = ['d' => $j, 'n' => 0]; }
         if ($e['jour']['n'] >= DV_APPLI_PAR_JOUR) { return false; }
-        $e['jour']['n']++; return true;
+        if (($e['jour']['a'] ?? 0) + $articles > DV_APPLI_ARTICLES_PAR_JOUR) { return false; }
+        $e['jour']['n']++; $e['jour']['a'] = ($e['jour']['a'] ?? 0) + $articles; return true;
     });
 }
 

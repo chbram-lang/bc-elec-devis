@@ -36,6 +36,11 @@ require_once "$repo/gestion-bc/devis-app/_dv_appli.php";
 t('appli : montant reconnu dans ses différentes écritures', dv_appli_ecrit(12639.3, 'x 12 639,30 € y') && dv_appli_ecrit(12639.3, '12.639,30€') && dv_appli_ecrit(12639.3, '12639.3 EUR') && dv_appli_ecrit(1234, '1 234 €') && dv_appli_ecrit(45, '45,00 €') && dv_appli_ecrit(7.9, '7€90')
     && !dv_appli_ecrit(639.3, '12 639,30 €') && !dv_appli_ecrit(12639, '12 639,30 €') && !dv_appli_ecrit(45, '145 €') && !dv_appli_ecrit(4.5, '4,55 €'));
 t('appli : panne de recherche et demandes vides signalées', $api(['action' => 'tarifs', 'articles' => [['d' => 'PANNE']]], $jt) === [502, ['err' => 'solde']] && $api(['action' => 'tarifs'], $jt)[0] === 400 && $api(['action' => 'tarifs', 'articles' => [['d' => 'x a@b.fr']]], $jt)[0] === 422);
+$neuf = array_fill(0, 20, ['d' => 'Article introuvable']); $n0 = json_decode((string)file_get_contents($f), true)['jour'];
+$r4 = $api(['action' => 'tarifs', 'articles' => $neuf], $jt); $n1 = json_decode((string)file_get_contents($f), true)['jour'];
+t('appli : 8 articles au plus par demande, comptés dans la journée', $r4[0] === 200 && count($r4[1]['tarifs']) === 8 && $n1['a'] === $n0['a'] + 8 && $n1['n'] === $n0['n'] + 1, json_encode([$n0, $n1]));
+$e = json_decode((string)file_get_contents($f), true); $e['jour']['a'] = 199; file_put_contents($f, json_encode($e));
+t('appli : plafond de tarifs par jour', $api(['action' => 'tarifs', 'articles' => [['d' => 'introuvable a'], ['d' => 'introuvable b']]], $jt) === [429, ['err' => 'quota']] && $api(['action' => 'tarifs', 'articles' => [['d' => 'introuvable a']]], $jt)[0] === 200 && $api(['action' => 'tarifs', 'articles' => [['d' => 'introuvable a']]], $jt)[0] === 429 && $api(['action' => 'materiel', 'prestation' => 'x'], $jt)[0] === 200);
 $e = json_decode((string)file_get_contents($f), true); $e['jour']['n'] = 100; file_put_contents($f, json_encode($e));
 t('appli : limite de demandes par jour', $api(['action' => 'materiel', 'prestation' => 'x'], $jt)[0] === 429);
 preg_match('/name="id" value="([0-9a-f]+)"/', $adm->req($RL)['body'], $m);

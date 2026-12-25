@@ -32,7 +32,7 @@ try {
     if (preg_match(DV_PII, $metier . ' ' . $presta . ' ' . $prec . ' ' . implode(' ; ', array_column($articles, 'd')))) { rep(422, ['err' => 'personnel']); }
     $f = dv_appli_base() . '/config-ia.php'; $cfg = is_file($f) ? include $f : [];
     if (empty($cfg['api_key']) || !extension_loaded('curl')) { rep(503, ['err' => 'cle']); }
-    if (!dv_appli_quota()) { rep(429, ['err' => 'quota']); }
+    if (!dv_appli_quota(count($articles))) { rep(429, ['err' => 'quota']); }
     @set_time_limit(200);
     if ($act === 'tarifs') { $r = dv_appli_tarifs($cfg, $metier, $articles); rep($r['err'] ? 502 : 200, $r['err'] ? ['err' => $r['err']] : ['tarifs' => $r['tarifs']]); }
     $x = dv_ia_run($cfg, [dv_appli_consigne($metier, $presta, $prec)])['items'][0];
