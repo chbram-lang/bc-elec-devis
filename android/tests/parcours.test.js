@@ -1,12 +1,12 @@
 // node android/tests/parcours.test.js [dossier de sortie] : parcours complet dans Chromium au format téléphone.
-const { chromium } = require('playwright'), path = require('path'), fs = require('fs'), cp = require('child_process');
+const { chromium } = require('playwright'), path = require('path'), fs = require('fs'), cp = require('child_process'), http = require('http');
 const sortie = process.argv[2] || fs.mkdtempSync(path.join(require('os').tmpdir(), 'parcours-'));
-let ko = 0; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' : 'ÉCHEC ') + n + (ok ? '' : ' : ' + JSON.stringify(i))); };
+let ko = 0, base = ''; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' : 'ÉCHEC ') + n + (ok ? '' : ' : ' + JSON.stringify(i))); };
 (async () => {
   const nav = await chromium.launch(), ctx = await nav.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5, hasTouch: true, isMobile: true, acceptDownloads: true, locale: 'fr-FR' });
   const p = await ctx.newPage(), erreurs = [], reseau = [];
   p.on('pageerror', (e) => erreurs.push(e.message)); p.on('console', (m) => m.type() === 'error' && erreurs.push(m.text()));
-  p.on('request', (r) => { if (/^https?:/.test(r.url())) reseau.push(r.url()); });
+  p.on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith(base)) reseau.push(r.url()); });
   p.setDefaultTimeout(5000);
   // Faux site : la vraie liaison passe par Android (MainActivity.demanderAuSite), jamais par la page.
   await p.addInitScript(() => { window.envois = []; window.repIa = null; let lie = localStorage.getItem('lie') === '1';
@@ -26,7 +26,10 @@ let ko = 0; const t = (n, ok, i) => { if (!ok) ko++; console.log((ok ? 'ok   ' :
   const met = (m, v) => p.locator(`[data-m="${m}"]`).fill(v);
   const total = async (s) => (await p.locator(s).first().innerText()).replace(/\s/g, ' ');
 
-  await p.goto('file://' + path.join(__dirname, '../assets/index.html')); await vue('01-bienvenue');
+  // Écrans servis en local : en file://, Chromium perd parfois le localStorage au rechargement (l'appli, elle, écrit des fichiers).
+  const serveur = http.createServer((q, r) => { const f = path.join(__dirname, '../assets', path.basename(q.url)), ok = fs.existsSync(f); r.writeHead(ok ? 200 : 404, { 'Content-Type': { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }[path.extname(f)] || 'text/plain' }); r.end(ok ? fs.readFileSync(f) : ''); });
+  await new Promise((ok) => serveur.listen(0, '127.0.0.1', ok)); base = 'http://127.0.0.1:' + serveur.address().port + '/';
+  await p.goto(base + 'index.html'); await vue('01-bienvenue');
   t('neutre au départ : aucun métier imposé', await p.evaluate(() => profil.metier === '' && !profil.metiers.length)); await met('r.raison', 'Entreprise Essai'); await met('r.prochain', '14'); await act('monMetier', 'elec'); await act('commencer'); await vue('02-accueil-vide');
   await act('onglet', 'reglages'); for (const [k, v] of Object.entries({ nom: 'Jean Essai', adresse: '1 rue de l’Exemple, 13000 Ville', tel: '06 00 00 00 00', email: 'essai@example.com', siret: '732 829 321', assurance: 'Assureur Exemple, contrat 000, France', titulaire: 'Jean Essai', iban: 'FR14 2004 1010 0505 0001 3M02 606' })) await met('r.' + k, v);
   t('SIRET faux signalé', await p.locator('#eSiret').isVisible()); await met('r.siret', '732829320'); t('SIRET juste accepté', await p.locator('#eSiret').isHidden()); await vue('03-reglages');
