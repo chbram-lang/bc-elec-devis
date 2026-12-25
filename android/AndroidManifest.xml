@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Internet sert uniquement à demander la liste de matériel et les tarifs publics au site de l'artisan (MainActivity.SITE). Les écrans, eux, n'ont aucun accès au réseau. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="fr.bcelec.devis" android:versionCode="5" android:versionName="1.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="fr.bcelec.devis" android:versionCode="6" android:versionName="1.5">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <application android:label="@string/app_name" android:icon="@mipmap/icone" android:theme="@style/Appli" android:allowBackup="false" android:supportsRtl="false" android:usesCleartextTraffic="false">
