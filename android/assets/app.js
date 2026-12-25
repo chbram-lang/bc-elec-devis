@@ -75,7 +75,7 @@ const joursDepuis = (t) => Math.floor((Date.parse(aujourdhui()) - Date.parse(t))
 const cleArticle = (l) => sansAccent(l.d).replace(/[^a-z0-9]+/g, ' ').trim() + '|' + sansAccent(l.u || '');
 let achats = lireJson('achats.json', {});
 const reprendreAchats = (lignes) => { for (const l of lignes) { const a = achats[cleArticle(l)]; if (a && l.achat == null) l.achat = a; } };
-const aChercher = (p) => p.materiel.filter((l) => !l.client && l.d.trim() && (l.pu == null || (l.src && joursDepuis(l.src.t) > PERIME)));
+const aChercher = (p) => p.materiel.filter((l) => !l.client && l.d.trim() && (l.pu == null || (l.src && (joursDepuis(l.src.t) > PERIME || Calc.pieces(l)))));
 // Le prix client est la moyenne des tarifs retenus.
 function poserOffres(l, os) {
   const p = os.map((o) => o.prix); l.pu = Calc.moyenne(os);
@@ -85,12 +85,13 @@ const douteux = (s) => !s.exact || !s.taxe || s.ecart || Calc.sources({ src: s }
 // Cherche par lots de 8 articles. Un prix saisi pendant la recherche n'est pas remplacé.
 async function chercherTarifs(p, x, lignes) {
   if (p.attente || !lignes.length) return;
+  lignes.forEach(Calc.enLots);
   Object.defineProperty(p, 'attente', { value: 'tarifs', configurable: true, enumerable: false }); if (presentEst(p, x)) rafraichir();
   let trouves = 0, faits = 0, changes = 0, panne = null;
   for (let i = 0; i < lignes.length && !panne; i += 8) {
-    const lot = lignes.slice(i, i + 8), r = await appelerIa({ action: 'tarifs', metier: nomMetier(p.metier === undefined ? 'elec' : p.metier), articles: lot.map((l) => ({ d: sansClient(l.d, x).slice(0, 200), u: l.u || '' })) });
+    const lot = lignes.slice(i, i + 8), r = await appelerIa({ action: 'tarifs', metier: nomMetier(p.metier === undefined ? 'elec' : p.metier), articles: lot.map((l) => { const n = sansClient(l.d, x).slice(0, 170); return Calc.tailleLot(l) ? { d: n + ' (boîte de 50 ou 100)', u: 'pièce' } : { d: n, u: l.u || '' }; }) });
     if (r.code !== 200 || !Array.isArray(r.j.tarifs)) { panne = r; break; }
-    lot.forEach((l, k) => { faits++; const o = (r.j.tarifs[k] || []).filter((z) => Number(z.prix) > 0); if (l.pu != null && !l.src) return;
+    lot.forEach((l, k) => { faits++; if (l.pu != null && !l.src) return; const o = Calc.offresLot(l, (r.j.tarifs[k] || []).filter((z) => Number(z.prix) > 0));
       l.offres = o; if (!o.length) return; const av = l.src ? l.pu : null; poserOffres(l, Calc.comparables(o)); if (av != null && av !== l.pu) changes++; trouves++; });
   }
   delete p.attente; x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x);
@@ -267,7 +268,7 @@ const VUES = {
       ${p.questions.length ? `<div class="c"><b>À voir avec le client</b>${p.questions.map((q, i) => `<div><span class="s">${esc(q.q)}</span><div class="pu">${q.choix.map((x) => `<button data-a="rep" data-i="${i}" data-v="${esc(x)}" aria-pressed="${q.rep === x}">${esc(x)}</button>`).join('')}<button data-a="repAutre" data-i="${i}" aria-pressed="${!!q.rep && !q.choix.includes(q.rep)}">${q.rep && !q.choix.includes(q.rep) ? esc(q.rep) : 'Autre'}</button></div></div>`).join('')}</div>` : ''}
       <div class="c"><div class="r"><b>Durée</b><div class="pas"><button data-a="h-" aria-label="Retirer une demi-heure">−</button><input type="text" inputmode="decimal" data-n="1" data-m="o.heures" id="heures" value="${p.heures ? court(p.heures) : ''}" placeholder="0" aria-label="Durée en heures"><span>h</span><button data-a="h+" aria-label="Ajouter une demi-heure">+</button></div></div>${puces('heures', [[1, '1 h'], [3.5, '½ jour'], [7, '1 jour'], [10.5, '1,5 jour'], [14, '2 jours'], [21, '3 jours']], p.heures)}</div>
       <div class="c"><b>Matériel</b>${p.attente ? `<button class="b" disabled>${p.attente === 'tarifs' ? 'Recherche des tarifs publics…' : 'DeepSeek prépare la liste…'}</button>` : `<button class="b" data-a="ia">${p.propose ? 'Voir la liste de DeepSeek' : 'Demander la liste à DeepSeek'}</button>`}${!p.attente && aChercher(p).length ? '<button class="b" data-a="tarifs">Chercher les tarifs publics</button>' : ''}${champ('Montant global de matériel, en €', 'o.forfait', p.forfait, { num: 1, ex: '0' })}<p class="s">Ou détaille ligne par ligne. Le client ne voit que le prix de la prestation.</p>
-        ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité${l.u ? ' en ' + esc(l.u) : ''}"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix client €${l.u ? ' / ' + esc(l.u) : ''}" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div>${l.client || (!l.src && !l.offres && l.pu == null) ? '' : `<div class="s sp"><span class="or">${origine(l)}</span><button class="ln" data-a="prixLigne" data-v="${i}">Source et marge</button></div>`}</div>`).join('')}
+        ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité${l.u ? ' en ' + esc(l.u) : ''}"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix client €${l.u ? ' / ' + esc(l.u) : ''}" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div>${Calc.tailleLot(l) ? `<div class="s">${Calc.quantite(l)}</div>` : ''}${l.client || (!l.src && !l.offres && l.pu == null) ? '' : `<div class="s sp"><span class="or">${origine(l)}</span><button class="ln" data-a="prixLigne" data-v="${i}">Source et marge</button></div>`}</div>`).join('')}
         <button class="b t" data-a="ajMat">Ajouter une ligne</button></div>
       <div class="c"><b>Ce qui sera réalisé</b>${p.taches.map((t, i) => `<div class="li"><input type="text" data-m="o.taches.${i}" value="${esc(t)}" aria-label="Étape ${i + 1}"><button class="x" data-a="supTache" data-v="${i}" aria-label="Retirer cette étape">✕</button></div>`).join('')}<button class="b t" data-a="ajTache">Ajouter une étape</button>${champ('Ce que comprend la prestation, en une phrase', 'o.phrase', p.phrase || '', { long: 1, ex: Calc.comprendAuto(p) || 'Cette prestation comprend…' })}${champ('Précision écrite sur le devis (facultatif)', 'o.note', p.note, { long: 1 })}</div>
       <div class="c"><b>Miniature sur le devis</b>${Calc.miniature(p) ? `<div class="r"><img class="mini" alt="Miniature" src="${Disque.lire('photo-' + p.mini.id + '.txt') || ''}"><span class="s">${p.mini.perso ? 'Ta photo.' : 'Photo de l’article chiffré, prise sur la page de son tarif.'}</span></div>` : `<p class="s">${articlePhoto(p) ? 'L’appli peut reprendre la photo de l’article principal.' : 'Mets ta photo. L’appli en trouve une quand le tarif de l’article exact est connu.'}</p>`}
@@ -386,7 +387,7 @@ let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classLis
 // Liste proposée par DeepSeek : rien n'entre dans le devis sans l'accord de l'artisan, et le prix reste à saisir.
 function compterListe(p) { const n = p.propose.l.filter((l) => l.on).length, b = $('#oui'); b.textContent = n ? 'Ajouter ' + pluriel(n, 'ligne') : 'Ne rien ajouter'; }
 function montrerListe(p) {
-  const groupe = (t, petit) => { const g = p.propose.l.map((l, i) => [l, i]).filter(([l]) => l.petit === petit); return g.length ? `<b>${t}</b><div>${g.map(([l, i]) => coche('cocheM', i, court(l.qte) + (l.u ? ' ' + l.u : '') + ' · ' + l.d, l.on)).join('')}</div>` : ''; };
+  const groupe = (t, petit) => { const g = p.propose.l.map((l, i) => [l, i]).filter(([l]) => l.petit === petit); return g.length ? `<b>${t}</b><div>${g.map(([l, i]) => coche('cocheM', i, Calc.quantite(l) + ' · ' + l.d, l.on)).join('')}</div>` : ''; };
   feuille(`<h3>Matériel proposé par DeepSeek</h3><p>Relis les quantités : l’IA peut se tromper. Les tarifs publics sont cherchés ensuite.</p>${groupe('Matériel', false)}${groupe('Petites fournitures', true)}${p.propose.h.length ? `<div class="c"><span class="et att">À vérifier</span>${p.propose.h.map((h) => `<div class="s">${esc(h)}</div>`).join('')}</div>` : ''}${p.propose.c && !Calc.comprend(p) ? `<div class="c"><b>Phrase pour le devis</b><div class="s">${esc(p.propose.c)} Tu pourras la corriger.</div></div>` : ''}<button class="b p" id="oui"></button><button class="b n" id="autre">Demander une autre liste</button>`, () => {
     compterListe(p);
     $('#autre').onclick = () => { delete p.propose; fermer(); sauver(); ACT.ia(); };
@@ -395,7 +396,7 @@ function montrerListe(p) {
       // Les lignes de départ jamais touchées laissent la place à la liste.
       if (pris.length) p.materiel = p.materiel.filter((l) => !(l.auto && l.auto === l.d && (l.pu == null || l.src) && l.qte === 1 && !l.client));
       const deja = new Set(p.materiel.map((l) => sansAccent(l.d)));
-      const neuves = pris.filter((l) => !deja.has(sansAccent(l.d))).map((l) => ({ d: l.d, qte: l.qte, u: l.u, pu: null, client: false, petit: l.petit })); reprendreAchats(neuves); p.materiel.push(...neuves);
+      const neuves = pris.filter((l) => !deja.has(sansAccent(l.d))).map((l) => ({ d: l.d, qte: l.qte, u: l.u, ...(l.pieces ? { pieces: l.pieces } : {}), pu: null, client: false, petit: l.petit })); reprendreAchats(neuves); p.materiel.push(...neuves);
       if (p.propose.c && !Calc.comprend(p)) p.phrase = p.propose.c;
       delete p.propose; fermer(); sauver(); rafraichir(); if (neuves.length) chercherTarifs(p, d, neuves.map((l) => p.materiel[p.materiel.indexOf(l)]));
     }; });
@@ -447,7 +448,7 @@ const ACT = {
     Object.defineProperty(p, 'attente', { value: true, configurable: true, enumerable: false }); rafraichir();
     const r = await appelerIa(demandeMateriel(p, x)); delete p.attente;
     const ici = d === x && vue.nom === 'prestation' && vue.p === p.id;
-    if (r.code === 200 && Array.isArray(r.j.materiel)) { p.propose = { l: r.j.materiel.map((m) => ({ d: String(m.designation || ''), qte: Number(m.qte) || 1, u: String(m.unite || ''), petit: !!m.petit, on: true })).filter((m) => m.d), h: (r.j.hypotheses || []).map(String), c: String(r.j.comprend || '') };
+    if (r.code === 200 && Array.isArray(r.j.materiel)) { p.propose = { l: r.j.materiel.map((m) => Calc.enLots({ d: String(m.designation || ''), qte: Number(m.qte) || 1, u: String(m.unite || ''), petit: !!m.petit, on: true })).filter((m) => m.d), h: (r.j.hypotheses || []).map(String), c: String(r.j.comprend || '') };
       x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x);
       if (ici) { rafraichir(); if ($('#voile').hidden) montrerListe(p); } else toast('Liste de matériel prête : ' + p.titre + '.');
     } else { if (r.code === 401) { Ia.oublier(); toast('Ce téléphone n’est plus relié à ton site. Relie-le à nouveau.'); } else toast(erreurIa(r)); if (ici) rafraichir(); } },

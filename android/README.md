@@ -6,6 +6,8 @@ Liste de matériel : `MainActivity.demanderAuSite` appelle `gestion-bc/devis-app
 
 Tarifs publics (`action: tarifs`) : la recherche web de DeepSeek donne les pages, l'IA y repère le prix, et le serveur refuse tout montant absent de la page. La moyenne des tarifs TTC du même article devient le prix client. Le prix d'achat, facultatif, reste sur le téléphone et n'apparaît jamais sur le PDF.
 
+Petits consommables (connecteurs, vis, chevilles, colliers…) : comptés en lots de 50 ou 100, arrondis au lot supérieur (`Calc.enLots`). Seuls les tarifs d'un lot de cette taille entrent dans la moyenne (`Calc.offresLot`).
+
 
 - Fabriquer l'APK : `android/construire.sh sortie.apk` (outils et clé de signature expliqués en tête du script). Augmenter `versionCode` à chaque livraison.
 - Calculs : `assets/calc.js` est le portage de `gestion-bc/devis-app/_dv_calc.php`. `node android/tests/calc.test.js` compare les deux.

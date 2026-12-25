@@ -107,6 +107,39 @@
     const m = p.mini; if (!m) return null;
     return m.perso || principaux(p).some((l) => l.src && l.src.exact && sources(l).includes(m.url)) ? m : null;
   }
+  // Petits consommables : vendus par lots de 50 ou 100, jamais à l'unité.
+  const LOTS = [50, 100], BOITE = '(?:lot|bo[iî]te|sachet|paquet|sac)s?';
+  const PETIT = /^(?:connecteurs?|wagos?|bornes? (?:wago|automatiques?|de connexion|de raccordement|a levier|rapides?)|vis|visserie|tirefonds?|boulons?|goujons?|ecrous?|rondelles?|chevilles?|colliers?|serre-?cables?|attaches?|cavaliers?|clous?|pointes?|agrafes?|rivets?|croisillons?|cales|cosses?|embouts? de cablage|pontets?|clips?|crampons?)(?![a-z])/;
+  // Mêmes mots, mais articles vendus à la pièce, par paire ou en kit.
+  const PAS_PETIT = /rj ?45|mc4|coax|hdmi|fibre|solaire|photovolt|charpente|connecteurs? metalli|chimique|prise en charge|etanche|de terre|gaz|frigo|conduit|fumee|poele|tubage|evacuation|descente|gouttiere|chauffe-eau|\bwc\b|lavabo|vasque|evier|radiateur/;
+  const tailleLot = (l) => { const m = /^lot de (\d+)$/.exec(l.u || ''); return m && LOTS.includes(+m[1]) ? +m[1] : 0; };
+  // Rend le nom sans conditionnement et le nombre de pièces, ou null si la ligne n'est pas un petit consommable compté autrement qu'en lots.
+  function pieces(l) {
+    if (tailleLot(l)) return null;
+    const brut = String(l.d || '').trim(), u = String(l.u || '').trim();
+    const dansNom = new RegExp('^' + BOITE + ' de (\\d+) |[\\s,(]+(?:en |par )?' + BOITE + ' de (\\d+)(?: pi[eè]ces)?\\)?', 'i').exec(brut), dansUnite = new RegExp('^' + BOITE + '(?: de (\\d+))?$', 'i').exec(u);
+    if (u && !dansUnite && !/^(?:u|pcs?|pces?|pi[eè]ces?|unit[eé]s?)\.?$/i.test(u)) return null;
+    const nom = (dansNom ? brut.replace(dansNom[0], '') : brut).trim(), n = nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(new RegExp('^' + BOITE + ' de '), '');
+    if (!PETIT.test(n) || PAS_PETIT.test(n)) return null;
+    const par = +((dansUnite && dansUnite[1]) || (dansNom && (dansNom[1] || dansNom[2])) || (dansUnite ? 100 : 1)) || 1, q = pos(l.qte) || 1;
+    return { nom, n: Math.ceil(!dansUnite && par > 1 && q >= par ? q : q * par) }; // « 100 pièces, boîte de 100 » : 100, pas 10 000
+  }
+  const poserLots = (l, n, taille) => { l.pieces = n; l.u = 'lot de ' + taille; l.qte = Math.ceil(n / taille); };
+  // Passe une ligne en lots, arrondie au lot supérieur. Un prix à l'unité ne vaut plus : il est retiré.
+  function enLots(l) {
+    const p = pieces(l); if (!p) return l;
+    if (l.auto === l.d) l.auto = p.nom;
+    l.d = p.nom; poserLots(l, p.n, p.n <= 50 ? 50 : 100); l.pu = null; delete l.src; delete l.offres; delete l.achat;
+    return l;
+  }
+  // Tarifs d'une ligne en lots : une seule taille de lot, prix du lot entier. L'autre taille sert si la première n'a pas de tarif aussi fidèle.
+  function offresLot(l, offres) {
+    const t = tailleLot(l); if (!t) return offres;
+    const c = comparables(offres.filter((o) => LOTS.includes(Number(o.contenance)))), n = c.some((o) => Number(o.contenance) === t) || !c.length ? t : Number(c[0].contenance);
+    if (n !== t) { poserLots(l, l.pieces && Math.ceil(l.pieces / t) === l.qte ? l.pieces : Math.ceil(pos(l.qte) * t), n); if (l.achat != null) l.achat = +(l.achat * n / t).toFixed(4); }
+    return offres.filter((o) => Number(o.contenance) === n).map((o) => ({ ...o, prix: r2(pos(o.affiche) * (o.taxe === 'HT' ? 1.2 : 1)) }));
+  }
+  const quantite = (l) => court(l.qte) + (l.u ? ' ' + (tailleLot(l) && l.qte > 1 ? l.u.replace('lot', 'lots') : l.u) : '');
   // Prix moyen d'offres déjà ramenées en TTC par unité.
   function moyenne(offres) { const m = offres.reduce((s, o) => s + pos(o.prix), 0) / offres.length; return m >= 1 ? r2(m) : +m.toFixed(4); }
   // Offres comparables : même article et taxe connue si possible, sinon même article, sinon les articles proches.
@@ -116,6 +149,6 @@
   }
   // Pages dont vient le prix d'une ligne (la version 1.2 n'en gardait qu'une).
   const sources = (l) => (l.src ? l.src.urls || [l.src.url] : []);
-  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, depense, prestation, devis, siretValide, ibanValide, dateFr, nomFichier, principaux, comprendAuto, comprend, miniature, moyenne, comparables, sources };
+  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, depense, prestation, devis, siretValide, ibanValide, dateFr, nomFichier, principaux, comprendAuto, comprend, miniature, moyenne, comparables, sources, tailleLot, pieces, enLots, offresLot, quantite };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else racine.Calc = api;
 })(typeof self !== 'undefined' ? self : this);
