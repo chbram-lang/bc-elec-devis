@@ -28,11 +28,17 @@
     for (const l of p.materiel || []) if (!l.client) t += pos(l.qte) * pos(l.pu);
     return t + pos(p.forfait);
   }
+  // Ce que l'artisan dépense : son prix d'achat TTC quand il l'a indiqué (l.achat), sinon le prix client.
+  function depense(p) {
+    let t = 0;
+    for (const l of p.materiel || []) if (!l.client) t += pos(l.qte) * pos(l.achat == null || l.pu == null ? l.pu : l.achat);
+    return t + pos(p.forfait);
+  }
   const sansPrix = (p) => (p.materiel || []).filter((l) => !l.client && l.pu == null).length;
 
   function prestation(p, taux, marge) {
     const jours = pos(p.heures) / HEURES_JOUR, mat = materiel(p), mo = jours * taux;
-    return { jours, materiel: mat, mo, offert: !!p.offert, sansPrix: sansPrix(p),
+    return { jours, materiel: mat, depense: depense(p), mo, offert: !!p.offert, sansPrix: sansPrix(p),
       prix: p.offert ? 0 : r2(mat * (1 + pos(marge) / 100) + mo) };
   }
 
@@ -42,21 +48,23 @@
     let pct = d.acomptePct == null ? 50 : Number(d.acomptePct);
     if (!(pct >= 0 && pct <= 100)) pct = 50;
     const lignes = [], options = [];
-    let total = 0, mat = 0, jours = 0, manque = 0;
+    let total = 0, mat = 0, dep0 = 0, jours = 0, manque = 0;
     (d.prestations || []).forEach((p, i) => {
       const c = prestation(p, taux, marge); c.i = i;
       if (p.option) { c.statut = c.prix > 0 ? 'Prix estimatif' : 'À chiffrer'; options.push(c); return; }
       lignes.push(c); total += c.prix; jours += c.jours; manque += c.sansPrix;
-      if (!c.offert) mat += c.materiel * (1 + marge / 100);
+      if (!c.offert) { mat += c.materiel * (1 + marge / 100); dep0 += c.depense === c.materiel ? c.materiel * (1 + marge / 100) : c.depense; }
     });
     const mode = ['facture', 'aucun'].includes(reglages.deplacement) ? reglages.deplacement : 'offert';
     const dep = { mode, valeur: mode === 'aucun' ? 0 : r2(pos(reglages.deplacementTarif) * Math.ceil(jours - 1e-9)), prix: 0 };
     if (mode === 'facture') { dep.prix = dep.valeur; total += dep.prix; }
-    total = r2(total); mat = r2(mat);
+    total = r2(total); mat = r2(mat); dep0 = r2(dep0);
     // L'acompte couvre au moins le matériel à acquérir : l'artisan n'avance pas d'argent.
     const demande = r2(total * pct / 100);
-    const acompte = total > 0 ? r2(Math.min(total, Math.max(demande, mat))) : 0;
-    return { lignes, options, deplacement: dep, total, jours, materiel: mat, acompte, solde: r2(total - acompte),
+    // Avec un prix d'achat connu, le minimum est arrondi aux 5 % supérieurs : le client ne peut pas lire l'achat dans l'acompte.
+    const mini = dep0 === mat ? mat : total * Math.ceil(dep0 / (total || 1) * 20 - 1e-9) / 20;
+    const acompte = total > 0 ? r2(Math.min(total, Math.max(demande, mini))) : 0;
+    return { lignes, options, deplacement: dep, total, jours, materiel: mat, margeMateriel: r2(mat - dep0), acompte, solde: r2(total - acompte),
       sansPrix: manque, acompteReleve: total > 0 && acompte > demande, partMateriel: total > 0 ? Math.round(mat / total * 100) : 0 };
   }
 
@@ -81,6 +89,6 @@
     const client = String(d.client.nom || 'Client').replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim() || 'Client';
     return 'Devis ' + client + ' ' + dateFr(d.date).replace(/\//g, '-') + ' v' + (d.version || 1) + '.pdf';
   }
-  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, prestation, devis, siretValide, ibanValide, dateFr, nomFichier };
+  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, depense, prestation, devis, siretValide, ibanValide, dateFr, nomFichier };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else racine.Calc = api;
 })(typeof self !== 'undefined' ? self : this);

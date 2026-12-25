@@ -1,4 +1,4 @@
-// Écrans de l'appli. Les données restent sur le téléphone. Seule la demande de matériel passe par le site de l'artisan (voir Ia).
+// Écrans de l'appli. Les données restent sur le téléphone. Seules les demandes de matériel et de tarifs passent par le site de l'artisan (voir Ia).
 'use strict';
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
@@ -48,12 +48,12 @@ const sansAccent = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,
 const metiersTries = () => Catalogue.METIERS.slice().sort((a, b) => profil.metiers.includes(b[0]) - profil.metiers.includes(a[0]));
 
 // ---------- DeepSeek, interrogé par le site de l'artisan : la clé n'est jamais dans l'appli
-const Ia = window.Natif && Natif.relie ? { relie: () => Natif.relie(), appeler: (id, q) => Natif.appeler(id, JSON.stringify(q)), oublier: () => Natif.oublier(), site: () => Natif.ouvrirSite() }
-  : window.IaEssai || { relie: () => false, appeler: (id) => setTimeout(() => reponseIa(id, 0, ''), 50), oublier() {}, site() {} };
+const Ia = window.Natif && Natif.relie ? { relie: () => Natif.relie(), appeler: (id, q) => Natif.appeler(id, JSON.stringify(q)), oublier: () => Natif.oublier(), site: () => Natif.ouvrirSite(), ouvrir: (u) => Natif.ouvrir(u) }
+  : window.IaEssai || { relie: () => false, appeler: (id) => setTimeout(() => reponseIa(id, 0, ''), 50), oublier() {}, site() {}, ouvrir() {} };
 const attenteIa = {};
 function appelerIa(q) { return new Promise((ok) => { const id = uid(); attenteIa[id] = ok; Ia.appeler(id, q); }); }
 window.reponseIa = (id, code, texte) => { let j = {}; try { j = JSON.parse(texte) || {}; } catch (e) { /* page d'erreur du serveur */ } if (attenteIa[id]) attenteIa[id]({ code, j }); delete attenteIa[id]; };
-const ERREURS_IA = { cle: 'La clé DeepSeek du site est absente ou refusée. Vérifie-la dans l’espace Devis IA, page Clé IA.', solde: 'Le compte DeepSeek n’a plus de crédit.', quota: 'La limite de demandes du jour est atteinte.', personnel: 'Une donnée personnelle a été repérée dans la prestation. Retire-la puis recommence.', ia: 'DeepSeek n’a pas donné de réponse utilisable. Réessaie.' };
+const ERREURS_IA = { cle: 'La clé DeepSeek du site est absente ou refusée. Vérifie-la dans l’espace Devis IA, page Clé IA.', solde: 'Le compte DeepSeek n’a plus de crédit.', quota: 'La limite de demandes du jour est atteinte.', personnel: 'Une donnée personnelle a été repérée dans la prestation. Retire-la puis recommence.', recherche: 'La recherche sur internet n’a pas répondu. Réessaie.', ia: 'DeepSeek n’a pas donné de réponse utilisable. Réessaie.' };
 const erreurIa = ({ code, j }) => (code === 0 ? 'Pas de réponse du site. Vérifie ta connexion internet.' : ERREURS_IA[j.err] || 'Le site a répondu avec une erreur (' + code + ').');
 // Texte envoyé : la prestation et ses précisions, jamais le client. Son nom, son adresse, un numéro ou un e-mail écrits dans une prestation sont masqués.
 function sansClient(t, x) {
@@ -66,6 +66,40 @@ function demandeMateriel(p, x) {
   const rep = p.questions.filter((q) => q.rep).map((q) => q.q.replace(/\s*\?$/, '') + ' : ' + q.rep);
   const prec = rep.concat(p.taches.filter(Boolean).length ? ['Étapes : ' + p.taches.filter(Boolean).join(' ; ')] : [], p.note ? [p.note] : []).join('. ');
   return { action: 'materiel', metier: nomMetier(p.metier === undefined ? 'elec' : p.metier), prestation: sansClient(p.titre, x).slice(0, 300), precisions: sansClient(prec, x).slice(0, 1500) };
+}
+
+// ---------- Tarifs publics : trouvés sur internet par le site de l'artisan, ils deviennent le prix client.
+// Le prix d'achat est facultatif. Il sert à voir la marge et ne figure jamais sur le PDF.
+const TVA = 1.2, PERIME = 30;
+const joursDepuis = (t) => Math.floor((Date.parse(aujourdhui()) - Date.parse(t)) / 864e5);
+const cleArticle = (l) => sansAccent(l.d).replace(/[^a-z0-9]+/g, ' ').trim() + '|' + sansAccent(l.u || '');
+let achats = lireJson('achats.json', {});
+const reprendreAchats = (lignes) => { for (const l of lignes) { const a = achats[cleArticle(l)]; if (a && l.achat == null) l.achat = a; } };
+const aChercher = (p) => p.materiel.filter((l) => !l.client && l.d.trim() && (l.pu == null || (l.src && joursDepuis(l.src.t) > PERIME)));
+function poserOffre(l, o) { l.pu = o.prix; l.src = { site: o.site, url: o.url, article: o.article, exact: !!o.exact, taxe: o.taxe || '', affiche: o.affiche, contenance: o.contenance, t: aujourdhui() }; }
+// Cherche par lots de 8 articles. Un prix saisi pendant la recherche n'est pas remplacé.
+async function chercherTarifs(p, x, lignes) {
+  if (p.attente || !lignes.length) return;
+  Object.defineProperty(p, 'attente', { value: 'tarifs', configurable: true, enumerable: false }); if (presentEst(p, x)) rafraichir();
+  let trouves = 0, faits = 0, changes = 0, panne = null;
+  for (let i = 0; i < lignes.length && !panne; i += 8) {
+    const lot = lignes.slice(i, i + 8), r = await appelerIa({ action: 'tarifs', metier: nomMetier(p.metier === undefined ? 'elec' : p.metier), articles: lot.map((l) => ({ d: sansClient(l.d, x).slice(0, 200), u: l.u || '' })) });
+    if (r.code !== 200 || !Array.isArray(r.j.tarifs)) { panne = r; break; }
+    lot.forEach((l, k) => { faits++; const o = (r.j.tarifs[k] || []).filter((z) => Number(z.prix) > 0); if (l.pu != null && !l.src) return;
+      l.offres = o; if (!o.length) return; if (l.src && l.pu !== o[0].prix) changes++; poserOffre(l, o[0]); trouves++; });
+  }
+  delete p.attente; x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x);
+  if (panne && panne.code === 401) Ia.oublier();
+  if (presentEst(p, x)) rafraichir();
+  if (panne) toast(panne.code === 401 ? 'Ce téléphone n’est plus relié à ton site. Relie-le à nouveau.' : panne.code === 400 && panne.j.err === 'action' ? 'Ton site n’a pas encore la recherche de tarifs : sa mise à jour reste à faire.' : erreurIa(panne));
+  else toast(trouves ? trouves + (trouves > 1 ? ' tarifs trouvés' : ' tarif trouvé') + ' sur ' + faits + '.' + (changes ? ' ' + pluriel(changes, 'prix').replace(/prixs$/, 'prix') + ' en changement.' : '') : 'Aucun tarif public trouvé. Précise la désignation ou saisis le prix.');
+}
+const presentEst = (p, x) => d === x && vue.nom === 'prestation' && vue.p === p.id;
+const margeLigne = (l) => (l.achat != null && l.pu != null ? Calc.r2((l.pu - l.achat) * l.qte) : null);
+function origine(l) {
+  const m = margeLigne(l), s = l.src;
+  return (s ? `Tarif public ${esc(s.site)}, vu le ${Calc.dateFr(s.t)}${s.contenance > 1 ? `, ${euros(s.affiche)} pour ${court(s.contenance)}` : ''}${s.taxe === 'HT' ? ', converti en TTC' : ''}. ${s.exact && s.taxe ? '' : `<span class="et att">${s.exact ? 'HT ou TTC non précisé' : 'Article proche'}</span> `}` : l.offres && l.pu == null ? 'Aucun tarif public trouvé. ' : '')
+    + (m == null ? '' : `<b${m < 0 ? ' style="color:var(--rouge)"' : ''}>${m < 0 ? 'Perte' : 'Ta marge'} : ${euros(Math.abs(m))}.</b> `);
 }
 
 // ---------- Réserves : une liste par devis, chaque réserve se souvient de sa prestation
@@ -103,6 +137,7 @@ function ajouterPrestation(src, titre) {
     metier: src ? (m.metier === undefined ? 'elec' : m.metier) : (vue.metier || (MOTS_ELEC.test(titre) ? 'elec' : '')), percage: src ? !!m.percage : true, tableau: !!m.tableau, taches: (m.taches || []).slice(), photos: [],
     questions: (m.questions || []).map((q) => ({ q: q.q, choix: q.choix.slice(), rep: '' })),
     materiel: (m.materiel || []).map((l) => (typeof l === 'string' ? { d: l, qte: 1, pu: null, client: false, auto: l } : copie(l))) };
+  reprendreAchats(p.materiel);
   d.prestations.push(p);
   for (const txt of m.reserves || []) d.reserves.push({ id: uid(), txt, on: true, src: p.id });
   for (const txt of m.prepare || []) if (!d.prepare.some((x) => x.txt === txt)) d.prepare.push({ txt, on: true });
@@ -193,8 +228,8 @@ const VUES = {
       <div class="c">${champ('Intitulé sur le devis', 'o.titre', p.titre)}</div>
       ${p.questions.length ? `<div class="c"><b>À voir avec le client</b>${p.questions.map((q, i) => `<div><span class="s">${esc(q.q)}</span><div class="pu">${q.choix.map((x) => `<button data-a="rep" data-i="${i}" data-v="${esc(x)}" aria-pressed="${q.rep === x}">${esc(x)}</button>`).join('')}<button data-a="repAutre" data-i="${i}" aria-pressed="${!!q.rep && !q.choix.includes(q.rep)}">${q.rep && !q.choix.includes(q.rep) ? esc(q.rep) : 'Autre'}</button></div></div>`).join('')}</div>` : ''}
       <div class="c"><div class="r"><b>Durée</b><div class="pas"><button data-a="h-" aria-label="Retirer une demi-heure">−</button><input type="text" inputmode="decimal" data-n="1" data-m="o.heures" id="heures" value="${p.heures ? court(p.heures) : ''}" placeholder="0" aria-label="Durée en heures"><span>h</span><button data-a="h+" aria-label="Ajouter une demi-heure">+</button></div></div>${puces('heures', [[1, '1 h'], [3.5, '½ jour'], [7, '1 jour'], [10.5, '1,5 jour'], [14, '2 jours'], [21, '3 jours']], p.heures)}</div>
-      <div class="c"><b>Matériel</b>${p.attente ? '<button class="b" disabled>DeepSeek prépare la liste…</button>' : `<button class="b" data-a="ia">${p.propose ? 'Voir la liste de DeepSeek' : 'Demander la liste à DeepSeek'}</button>`}${champ('Montant global payé en magasin, en €', 'o.forfait', p.forfait, { num: 1, ex: '0' })}<p class="s">Ou détaille ligne par ligne. Le client ne voit que le prix de la prestation.</p>
-        ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité${l.u ? ' en ' + esc(l.u) : ''}"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix €${l.u ? ' / ' + esc(l.u) : ''}" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div></div>`).join('')}
+      <div class="c"><b>Matériel</b>${p.attente ? `<button class="b" disabled>${p.attente === 'tarifs' ? 'Recherche des tarifs publics…' : 'DeepSeek prépare la liste…'}</button>` : `<button class="b" data-a="ia">${p.propose ? 'Voir la liste de DeepSeek' : 'Demander la liste à DeepSeek'}</button>`}${!p.attente && aChercher(p).length ? '<button class="b" data-a="tarifs">Chercher les tarifs publics</button>' : ''}${champ('Montant global de matériel, en €', 'o.forfait', p.forfait, { num: 1, ex: '0' })}<p class="s">Ou détaille ligne par ligne. Le client ne voit que le prix de la prestation.</p>
+        ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité${l.u ? ' en ' + esc(l.u) : ''}"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix client €${l.u ? ' / ' + esc(l.u) : ''}" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div>${l.client || (!l.src && !l.offres && l.pu == null) ? '' : `<div class="s sp"><span class="or">${origine(l)}</span><button class="ln" data-a="prixLigne" data-v="${i}">Source et marge</button></div>`}</div>`).join('')}
         <button class="b t" data-a="ajMat">Ajouter une ligne</button></div>
       <div class="c"><b>Ce qui sera réalisé</b>${p.taches.map((t, i) => `<div class="li"><input type="text" data-m="o.taches.${i}" value="${esc(t)}" aria-label="Étape ${i + 1}"><button class="x" data-a="supTache" data-v="${i}" aria-label="Retirer cette étape">✕</button></div>`).join('')}<button class="b t" data-a="ajTache">Ajouter une étape</button>${champ('Précision écrite sur le devis (facultatif)', 'o.note', p.note, { long: 1 })}</div>
       <div class="c"><b>Photos</b><div class="ph">${p.photos.map((x) => `<button data-a="photo" data-v="${x.id}"><img alt="${esc(x.legende || 'Photo')}" src="${Disque.lire('photo-' + x.id + '.txt') || ''}"></button>`).join('')}</div><button class="b t" data-a="ajPhoto">Ajouter une photo</button></div>
@@ -207,7 +242,7 @@ const VUES = {
       ${fige ? `<div class="c"><div class="r"><b>Devis ${STATUTS[d.statut].toLowerCase()}</b><span class="et ${d.statut}">${STATUTS[d.statut]}</span></div>${d.statut === 'remplace' ? '<p class="s">Une version plus récente existe.</p>' : `${puces('statut', [['envoye', 'Envoyé'], ['accepte', 'Accepté'], ['refuse', 'Refusé']], d.statut)}<button class="b" data-a="version">Modifier : créer la version ${d.version + 1}</button>`}</div>` : ''}
       ${d.prestations.map((p, i) => cartePresta(p, i, c, fige)).join('')}
       ${fige ? '' : '<button class="b t" data-a="choisir">Ajouter une prestation</button>'}
-      <div class="c"><div class="r b0"><b>Total</b><span class="px" style="font-size:24px">${euros(c.total)}</span></div><div class="r b0 s"><span>Matériel compris</span><span>${euros(c.materiel)}, ${c.partMateriel} %</span></div><div class="r b0 s"><span>À la validation</span><span>${euros(c.acompte)}</span></div><div class="r b0 s"><span>À la livraison</span><span>${euros(c.solde)}</span></div>
+      <div class="c"><div class="r b0"><b>Total</b><span class="px" style="font-size:24px">${euros(c.total)}</span></div><div class="r b0 s"><span>Matériel compris</span><span>${euros(c.materiel)}, ${c.partMateriel} %</span></div>${c.margeMateriel ? `<div class="r b0 s"><span>Ta marge sur le matériel <span class="et">Toi seul</span></span><span>${euros(Math.abs(c.margeMateriel)).replace(/^/, c.margeMateriel < 0 ? '− ' : '')}</span></div>` : ''}<div class="r b0 s"><span>À la validation</span><span>${euros(c.acompte)}</span></div><div class="r b0 s"><span>À la livraison</span><span>${euros(c.solde)}</span></div>
         ${c.acompteReleve ? '<p class="s"><span class="et att">Acompte relevé</span> Il a été monté pour couvrir le matériel à acheter.</p>' : ''}</div>
       ${fige ? '' : `<div class="c"><b>Acompte</b>${puces('acompte', [[30, '30 %'], [40, '40 %'], [50, '50 %'], [60, '60 %']], d.acomptePct)}<b style="display:block;margin-top:14px">Déplacement</b>${puces('deplacement', [['offert', 'Offert, affiché barré'], ['facture', 'Facturé'], ['aucun', 'Ne pas afficher']], d.deplacement)}${d.deplacement === 'aucun' ? '' : champ('Prix par jour de chantier, en €', 'd.deplacementTarif', d.deplacementTarif, { num: 1 })}<b style="display:block;margin-top:14px">Validité</b>${puces('validite', [[15, '15 jours'], [30, '30 jours'], [60, '60 jours']], d.validite)}${profil.iban ? bascule('rib', 'Afficher mon IBAN', d.afficherRib !== false) : ''}</div>
       <button class="c r" style="display:flex" data-a="reserves"><b>Réserves</b><span class="et att">${pluriel(nr, 'cochée')} ›</span></button>
@@ -232,7 +267,7 @@ const VUES = {
       <h2>Mon entreprise</h2><div class="c">${champ('Nom de l’entreprise', 'r.raison', profil.raison)}${champ('Ton nom', 'r.nom', profil.nom)}${champ('Activité écrite sous le nom (facultatif)', 'r.metier', profil.metier, { ex: 'Rénovation tous corps d’état' })}${champ('Adresse', 'r.adresse', profil.adresse)}<div class="duo">${champ('Téléphone', 'r.tel', profil.tel, { type: 'tel' })}${champ('E-mail', 'r.email', profil.email, { type: 'email' })}</div>${champ('SIREN ou SIRET', 'r.siret', profil.siret, { type: 'tel' })}<div class="err" id="eSiret"${e1 ? '' : ' hidden'}>Ce numéro ne passe pas le contrôle : vérifie la saisie.</div>${champ('Assurance : assureur, contrat, zone couverte', 'r.assurance', profil.assurance, { long: 1 })}
         ${profil.logo ? `<div class="r"><img src="${profil.logo}" alt="Logo" style="height:64px;max-width:160px;object-fit:contain"><button class="b d" style="width:auto" data-a="supLogo">Retirer</button></div>` : '<button class="b t" data-a="logo">Ajouter mon logo</button>'}</div>
       <h2>Mes métiers</h2><div class="c">${choixMetiers()}</div>
-      <h2>Liste de matériel par DeepSeek</h2><div class="c">${Ia.relie() ? '<div class="r"><b>Appli reliée à ton site</b><span class="et ok">Active</span></div><button class="b n" data-a="delier">Couper la liaison</button>' : '<p class="s">Relie l’appli à ton site : ta clé DeepSeek y est déjà et n’en sort pas.</p><button class="b" data-a="relier">Relier l’appli</button>'}<p class="s">DeepSeek reçoit seulement le métier, la prestation et tes précisions. Le nom, l’adresse et les coordonnées du client ne sont pas envoyés.</p></div>
+      <h2>Matériel et tarifs par DeepSeek</h2><div class="c">${Ia.relie() ? '<div class="r"><b>Appli reliée à ton site</b><span class="et ok">Active</span></div><button class="b n" data-a="delier">Couper la liaison</button>' : '<p class="s">Relie l’appli à ton site : ta clé DeepSeek y est déjà et n’en sort pas.</p><button class="b" data-a="relier">Relier l’appli</button>'}<p class="s">DeepSeek reçoit seulement le métier, la prestation, tes précisions et le nom des articles dont il cherche le tarif public. Le nom, l’adresse et les coordonnées du client ne sont pas envoyés.</p></div>
       <h2>Mes prix</h2><div class="c">${champ('Taux journalier (7 h), en €', 'r.taux', profil.taux, { num: 1 })}<div><b>Déplacement</b>${puces('rDep', [['offert', 'Offert'], ['facture', 'Facturé'], ['aucun', 'Ne pas afficher']], profil.deplacement)}</div>${champ('Déplacement par jour de chantier, en €', 'r.deplacementTarif', profil.deplacementTarif, { num: 1 })}${champ('Numéro du prochain devis', 'r.prochain', profil.prochain, { num: 1 })}</div>
       <h2>Virement</h2><div class="c">${champ('Titulaire du compte', 'r.titulaire', profil.titulaire)}${champ('IBAN', 'r.iban', profil.iban)}<div class="err" id="eIban"${e2 ? '' : ' hidden'}>Cet IBAN ne passe pas le contrôle : vérifie la saisie.</div>${champ('BIC', 'r.bic', profil.bic)}</div>
       <h2>Textes</h2><div class="c">${champ('Message envoyé avec le devis', 'r.message', profil.message, { long: 1 })}${champ('Mentions ajoutées en fin de devis', 'r.mentions', profil.mentions, { long: 1 })}</div>
@@ -253,6 +288,10 @@ function alertes() {
   if (!d.taux) a.push('Le taux journalier est à zéro.');
   if (nz.length) a.push('Durée à saisir : ' + nz.join(', ') + '.');
   if (c.sansPrix) a.push(pluriel(c.sansPrix, 'ligne') + ' de matériel sans prix : le total est trop bas.');
+  const lg = d.prestations.filter((p) => !p.offert).flatMap((p) => p.materiel.filter((l) => !l.client)), dire = (n, un, pl) => { if (n) a.push(n > 1 ? n + ' ' + pl : '1 ' + un); };
+  dire(lg.filter((l) => l.src && (!l.src.exact || !l.src.taxe)).length, 'tarif public à vérifier dans le matériel.', 'tarifs publics à vérifier dans le matériel.');
+  dire(lg.filter((l) => l.src && joursDepuis(l.src.t) > PERIME).length, 'tarif public date de plus de 30 jours.', 'tarifs publics datent de plus de 30 jours.');
+  const perte = lg.filter((l) => margeLigne(l) < 0).map((l) => l.d); if (perte.length) a.push('Vendu moins cher que ton achat : ' + perte.join(' ; ') + '.');
   if (!profil.siret || !Calc.siretValide(profil.siret)) a.push('SIREN ou SIRET absent ou incorrect dans Réglages.');
   if (!profil.adresse) a.push('Ton adresse manque dans Réglages.');
   if (!profil.assurance) a.push('Ton assurance manque dans Réglages.');
@@ -301,17 +340,34 @@ let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classLis
 function compterListe(p) { const n = p.propose.l.filter((l) => l.on).length, b = $('#oui'); b.textContent = n ? 'Ajouter ' + pluriel(n, 'ligne') : 'Ne rien ajouter'; }
 function montrerListe(p) {
   const groupe = (t, petit) => { const g = p.propose.l.map((l, i) => [l, i]).filter(([l]) => l.petit === petit); return g.length ? `<b>${t}</b><div>${g.map(([l, i]) => coche('cocheM', i, court(l.qte) + (l.u ? ' ' + l.u : '') + ' · ' + l.d, l.on)).join('')}</div>` : ''; };
-  feuille(`<h3>Matériel proposé par DeepSeek</h3><p>Relis les quantités : l’IA peut se tromper. Les prix restent à saisir.</p>${groupe('Matériel', false)}${groupe('Petites fournitures', true)}${p.propose.h.length ? `<div class="c"><span class="et att">À vérifier</span>${p.propose.h.map((h) => `<div class="s">${esc(h)}</div>`).join('')}</div>` : ''}<button class="b p" id="oui"></button><button class="b n" id="autre">Demander une autre liste</button>`, () => {
+  feuille(`<h3>Matériel proposé par DeepSeek</h3><p>Relis les quantités : l’IA peut se tromper. Les tarifs publics sont cherchés ensuite.</p>${groupe('Matériel', false)}${groupe('Petites fournitures', true)}${p.propose.h.length ? `<div class="c"><span class="et att">À vérifier</span>${p.propose.h.map((h) => `<div class="s">${esc(h)}</div>`).join('')}</div>` : ''}<button class="b p" id="oui"></button><button class="b n" id="autre">Demander une autre liste</button>`, () => {
     compterListe(p);
     $('#autre').onclick = () => { delete p.propose; fermer(); sauver(); ACT.ia(); };
     $('#oui').onclick = () => {
       const pris = p.propose.l.filter((l) => l.on);
       // Les lignes de départ jamais touchées laissent la place à la liste.
-      if (pris.length) p.materiel = p.materiel.filter((l) => !(l.auto && l.auto === l.d && l.pu == null && l.qte === 1 && !l.client));
+      if (pris.length) p.materiel = p.materiel.filter((l) => !(l.auto && l.auto === l.d && (l.pu == null || l.src) && l.qte === 1 && !l.client));
       const deja = new Set(p.materiel.map((l) => sansAccent(l.d)));
-      for (const l of pris) if (!deja.has(sansAccent(l.d))) p.materiel.push({ d: l.d, qte: l.qte, u: l.u, pu: null, client: false });
-      delete p.propose; fermer(); sauver(); rafraichir(); if (pris.length) toast('Matériel ajouté. Il reste les prix à saisir.');
+      const neuves = pris.filter((l) => !deja.has(sansAccent(l.d))).map((l) => ({ d: l.d, qte: l.qte, u: l.u, pu: null, client: false })); reprendreAchats(neuves); p.materiel.push(...neuves);
+      delete p.propose; fermer(); sauver(); rafraichir(); if (neuves.length) chercherTarifs(p, d, neuves.map((l) => p.materiel[p.materiel.indexOf(l)]));
     }; });
+}
+
+// Source d'un prix, autres tarifs trouvés, et prix d'achat pour voir la marge
+function detailPrix(p, l) {
+  const x = d, o = l.offres || [];
+  feuille(`<h3>${esc(l.d || 'Article')}</h3>${o.map((z, i) => `<div class="of"><button class="ck" role="checkbox" aria-checked="${!!(l.src && l.src.url === z.url)}" data-o="${i}"><i></i><span><b>${euros(z.prix)}${l.u ? ' / ' + esc(l.u) : ''}</b>, ${esc(z.site)}${z.exact ? '' : ' <span class="et att">Article proche</span>'}<br><span class="s">${esc(z.article)}. Affiché ${euros(z.affiche)}${z.taxe ? ' ' + z.taxe : ', HT ou TTC non précisé'}${z.contenance > 1 ? ' pour ' + court(z.contenance) : ''}.</span></span></button><button class="ln" data-p="${i}">Voir la page</button></div>`).join('')}
+    <div class="duo"><label>Ton prix d’achat (facultatif)<input type="text" inputmode="decimal" id="ach" value="${l.achat == null ? '' : court(l.achat / TVA)}"></label><div class="pu" style="align-self:end"><button id="aHt" aria-pressed="true">HT</button><button id="aTtc" aria-pressed="false">TTC</button></div></div><p class="s" id="mg"></p><button class="b p" id="oui">Enregistrer</button>${Ia.relie() ? '<button class="b n" id="enc">Chercher à nouveau</button>' : ''}<button class="b n" data-a="fermer">Annuler</button>`, () => {
+    let ttc = false, choix = l.src ? o.findIndex((z) => z.url === l.src.url) : -1, touche = false;
+    const pu = () => (choix >= 0 ? o[choix].prix : l.pu), achat = () => { if (!touche) return l.achat == null ? null : l.achat; const v = nombre($('#ach').value); return v ? +(ttc ? v : v * TVA).toFixed(4) : null; };
+    const voir = () => { $('#aHt').setAttribute('aria-pressed', !ttc); $('#aTtc').setAttribute('aria-pressed', ttc); const a = achat(), m = a == null || pu() == null ? null : Calc.r2((pu() - a) * l.qte);
+      $('#mg').textContent = m == null ? 'En franchise de TVA, ton coût est le prix TTC. Le client ne voit ni ton achat ni ta marge.' : 'Tu paies ' + euros(a) + ' TTC. ' + (m < 0 ? 'Tu perds ' : 'Ta marge : ') + euros(Math.abs(m)) + (l.qte !== 1 ? ' pour ' + court(l.qte) : '') + '.'; };
+    $('#ach').oninput = () => { touche = true; voir(); }; $('#aHt').onclick = () => { ttc = false; touche = true; voir(); }; $('#aTtc').onclick = () => { ttc = true; touche = true; voir(); }; voir();
+    document.querySelectorAll('[data-o]').forEach((b) => { b.onclick = () => { choix = +b.dataset.o; document.querySelectorAll('[data-o]').forEach((c) => c.setAttribute('aria-checked', c === b)); voir(); }; });
+    document.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => Ia.ouvrir(o[+b.dataset.p].url); });
+    if ($('#enc')) $('#enc').onclick = () => { fermer(); if (l.pu != null && !l.src) l.pu = null; chercherTarifs(p, x, [l]); };
+    $('#oui').onclick = () => { if (choix >= 0 && !(l.src && l.src.url === o[choix].url)) poserOffre(l, o[choix]); const a = achat(), k = cleArticle(l);
+      if (a == null) { delete l.achat; if (touche) delete achats[k]; } else { l.achat = a; achats[k] = a; } if (touche) garder('achats.json', achats); fermer(); sauver(); rafraichir(); }; });
 }
 
 // ---------- Actions
@@ -347,6 +403,8 @@ const ACT = {
       if (ici) { rafraichir(); if ($('#voile').hidden) montrerListe(p); } else toast('Liste de matériel prête : ' + p.titre + '.');
     } else { if (r.code === 401) { Ia.oublier(); toast('Ce téléphone n’est plus relié à ton site. Relie-le à nouveau.'); } else toast(erreurIa(r)); if (ici) rafraichir(); } },
   cocheM(v, b) { const l = presta().propose.l[+v]; l.on = !l.on; b.setAttribute('aria-checked', l.on); compterListe(presta()); },
+  tarifs() { if (!Ia.relie()) return ACT.relier(); const p = presta(); chercherTarifs(p, d, aChercher(p)); },
+  prixLigne(v) { const p = presta(); detailPrix(p, p.materiel[+v]); },
   ajouterCat(v) { const p = ajouterPrestation(Catalogue.C.find((m) => m.id === v)); ouvrirAjout(p); },
   ajouterModele(v) { const p = ajouterPrestation(modeles.find((m) => m.id === v)); ouvrirAjout(p); },
   ajouterLibre() { const t = $('#libre').value.trim(); if (!t) return toast('Écris d’abord la prestation.'); const p = ajouterPrestation(null, t); ouvrirAjout(p); },
@@ -410,9 +468,9 @@ const ACT = {
     const noms = Object.keys(s.fichiers).filter((n) => NOM_OK.test(n) && typeof s.fichiers[n] === 'string'), n = noms.filter((x) => x.startsWith('devis-')).length;
     confirmer('Restaurer la sauvegarde du ' + Calc.dateFr(s.date) + ' ?', pluriel(n, 'devis').replace(/devis+$/, 'devis') + ' à reprendre. Les réglages, les modèles et les devis identiques de ce téléphone seront remplacés. Les autres devis restent.', 'Restaurer', () => {
       const avant = profil.prochain; if (!noms.every((x) => garder(x, s.fichiers[x]))) return;
-      profil = Object.assign({}, PROFIL, lireJson('profil.json', {})); profil.prochain = Math.max(avant, profil.prochain); garder('profil.json', profil); modeles = lireJson('modeles.json', []); charger(); racine('accueil'); toast('Sauvegarde restaurée.'); }); }
+      profil = Object.assign({}, PROFIL, lireJson('profil.json', {})); profil.prochain = Math.max(avant, profil.prochain); garder('profil.json', profil); modeles = lireJson('modeles.json', []); achats = lireJson('achats.json', {}); charger(); racine('accueil'); toast('Sauvegarde restaurée.'); }); }
 };
-const NOM_OK = /^(profil|modeles|devis-[a-z0-9]+)\.json$|^photo-[a-z0-9]+\.txt$/;
+const NOM_OK = /^(profil|modeles|achats|devis-[a-z0-9]+)\.json$|^photo-[a-z0-9]+\.txt$/;
 
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; ACT[b.dataset.a](b.dataset.v, b); });
 $('#voile').addEventListener('click', (e) => { if (e.target.id === 'voile') fermer(); });
@@ -424,6 +482,8 @@ document.addEventListener('input', (e) => {
   const c = t.dataset.m.split('.'), base = { o: () => presta(), d: () => d, r: () => profil }[c.shift()](), fin = c.pop();
   let o = base; for (const k of c) o = o[k];
   if (t.dataset.n) { const n = nombre(t.value); t.style.borderColor = t.value.trim() && n === null ? 'var(--rouge)' : ''; o[fin] = n === null ? (t.dataset.n === 'nul' ? null : 0) : n; } else o[fin] = t.value;
+  // Un prix ou un article changé à la main n'a plus la source trouvée.
+  if ((fin === 'pu' || fin === 'd') && (o.src || o.offres)) { delete o.src; delete o.offres; if (fin === 'd') delete o.achat; const z = t.closest('.li').querySelector('.or'); if (z) z.innerHTML = origine(o); }
   if (fin === 'd' && o.auto && o.d !== o.auto) delete o.auto;
   if (t.dataset.m[0] === 'r') { garder('profil.json', profil);
     if (fin === 'siret') $('#eSiret').hidden = !t.value || Calc.siretValide(t.value); if (fin === 'iban') $('#eIban').hidden = !t.value || Calc.ibanValide(t.value); }

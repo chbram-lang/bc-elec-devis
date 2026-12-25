@@ -4,6 +4,8 @@ Appli autonome : écrans dans `assets/` (HTML et JavaScript sans dépendance, sa
 
 Liste de matériel : `MainActivity.demanderAuSite` appelle `gestion-bc/devis-app/api.php`, qui interroge DeepSeek avec la clé rangée sur le serveur. L'appli ne contient aucune clé. Elle reçoit un jeton propre au téléphone, contre un code à usage unique créé dans `relier.php`. Le nom, l'adresse et les coordonnées du client sont masqués avant l'envoi ; les liens et les prix sont retirés de la réponse.
 
+Tarifs publics (`action: tarifs`) : la recherche web de DeepSeek donne les pages, l'IA y repère le prix, et le serveur refuse tout montant absent de la page. Le tarif TTC devient le prix client. Le prix d'achat, facultatif, reste sur le téléphone et n'apparaît jamais sur le PDF.
+
 
 - Fabriquer l'APK : `android/construire.sh sortie.apk` (outils et clé de signature expliqués en tête du script). Augmenter `versionCode` à chaque livraison.
 - Calculs : `assets/calc.js` est le portage de `gestion-bc/devis-app/_dv_calc.php`. `node android/tests/calc.test.js` compare les deux.

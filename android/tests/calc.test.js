@@ -11,6 +11,8 @@ c = C.devis({ prestations: [{ heures: 7, option: true, materiel: [{ qte: 1, pu: 
 t('option hors total', c.total === 0 && c.options[0].prix === 320 && c.options[0].statut === 'Prix estimatif', c);
 c = C.devis({ acomptePct: 10, prestations: [{ heures: 1.75, materiel: [{ qte: 10, pu: 100 }, { qte: 5, pu: 50, client: true }] }] }, regl);
 t('l’acompte couvre le matériel', c.total === 1080 && c.acompte === 1000 && c.acompteReleve, c);
+c = C.devis({ acomptePct: 30, prestations: [{ heures: 7, materiel: [{ qte: 1, pu: 1200, achat: 600 }, { qte: 1, pu: null, achat: 50 }] }] }, regl);
+t('prix d’achat : marge calculée, acompte arrondi qui ne le révèle pas', c.total === 1520 && c.materiel === 1200 && c.margeMateriel === 600 && c.acompte === 608, c);
 t('nombres saisis', C.nombre('1 234,5') === 1234.5 && C.nombre('abc') === null && C.nombre('-3') === null && C.nombre('') === null && C.nombre('12,') === 12);
 t('format', C.euros(1234.5) === '1\u00a0234,50\u00a0€' && C.euros(1.005) === '1,01\u00a0€' && C.duree(10.5) === '1,5 j' && C.duree(3) === '3 h');
 t('SIREN et IBAN', C.siretValide('732 829 320') && !C.siretValide('732829321') && C.ibanValide('FR14 2004 1010 0505 0001 3M02 606') && !C.ibanValide('FR15 2004 1010 0505 0001 3M02 606'));

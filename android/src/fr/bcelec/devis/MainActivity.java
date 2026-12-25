@@ -190,6 +190,13 @@ public class MainActivity extends Activity {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SITE + "relier.php"))); } catch (ActivityNotFoundException e) { dire("Aucun navigateur n’est disponible."); }
             } });
         }
+        /** Ouvre dans le navigateur la page d'où vient un tarif. */
+        @JavascriptInterface public void ouvrir(final String url) {
+            if (!url.matches("(?i)https?://.+")) return;
+            runOnUiThread(new Runnable() { @Override public void run() {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); } catch (ActivityNotFoundException e) { dire("Aucun navigateur n’est disponible."); }
+            } });
+        }
         /** Rend chaque page du PDF en image, pour l'aperçu. */
         @JavascriptInterface public String pages(String b64) {
             JSONArray l = new JSONArray();

@@ -28,6 +28,14 @@ t('appli : consigne envoyée à l’IA (métier, prestation, sans prix ni lien)'
 t('appli : donnée personnelle bloquée avant l’IA', $api(['action' => 'materiel', 'prestation' => 'Prises chez a@b.fr'], $jt)[0] === 422 && $api(['action' => 'materiel', 'prestation' => 'x', 'precisions' => 'tel 06 12 34 56 78'], $jt)[0] === 422);
 t('appli : panne de l’IA signalée', $api(['action' => 'materiel', 'prestation' => '[[ECHEC]]'], $jt) === [502, ['err' => 'ia']]);
 t('appli : demandes mal formées refusées', $api(['action' => 'autre'], $jt)[0] === 400 && $api(['action' => 'materiel', 'prestation' => ['x']], $jt)[0] === 400 && $anon->req($D . 'api.php')['code'] === 405);
+[$c3, $r3] = $api(['action' => 'tarifs', 'metier' => 'Chauffage', 'articles' => [['d' => 'Pompe à chaleur ESSAI-HW140X', 'u' => 'pièce'], ['d' => 'Article introuvable', 'u' => 'm']]], $jt); $o3 = $r3['tarifs'][0] ?? [];
+t('appli : tarif public relevé avec sa source, article sans résultat laissé vide', $c3 === 200 && count($r3['tarifs']) === 2 && $r3['tarifs'][1] === [] && ($o3[0]['prix'] ?? 0) === 12639.3 && $o3[0]['site'] === 'exemple-a.fr' && $o3[0]['exact'] === true, json_encode($r3));
+t('appli : prix HT au lot ramené au TTC par unité, article sans la bonne référence dit proche', count($o3) === 2 && $o3[1]['prix'] == 48 && $o3[1]['exact'] === false && $o3[1]['taxe'] === 'HT', json_encode($r3));
+t('appli : tarif inventé refusé (montant absent de la page)', !str_contains((string)json_encode($r3), '99.9'));
+require_once "$repo/gestion-bc/devis-app/_dv_appli.php";
+t('appli : montant reconnu dans ses différentes écritures', dv_appli_ecrit(12639.3, 'x 12 639,30 € y') && dv_appli_ecrit(12639.3, '12.639,30€') && dv_appli_ecrit(12639.3, '12639.3 EUR') && dv_appli_ecrit(1234, '1 234 €') && dv_appli_ecrit(45, '45,00 €') && dv_appli_ecrit(7.9, '7€90')
+    && !dv_appli_ecrit(639.3, '12 639,30 €') && !dv_appli_ecrit(12639, '12 639,30 €') && !dv_appli_ecrit(45, '145 €') && !dv_appli_ecrit(4.5, '4,55 €'));
+t('appli : panne de recherche et demandes vides signalées', $api(['action' => 'tarifs', 'articles' => [['d' => 'PANNE']]], $jt) === [502, ['err' => 'solde']] && $api(['action' => 'tarifs'], $jt)[0] === 400 && $api(['action' => 'tarifs', 'articles' => [['d' => 'x a@b.fr']]], $jt)[0] === 422);
 $e = json_decode((string)file_get_contents($f), true); $e['jour']['n'] = 100; file_put_contents($f, json_encode($e));
 t('appli : limite de demandes par jour', $api(['action' => 'materiel', 'prestation' => 'x'], $jt)[0] === 429);
 preg_match('/name="id" value="([0-9a-f]+)"/', $adm->req($RL)['body'], $m);

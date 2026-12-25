@@ -17,14 +17,24 @@ try {
         rep(200, ['jeton' => $j]);
     }
     if (!dv_appli_connu((string)($_SERVER['HTTP_X_APPLI_JETON'] ?? ''))) { rep(401, ['err' => 'jeton']); }
-    if (($q['action'] ?? '') !== 'materiel') { rep(400, ['err' => 'action']); }
+    $act = $q['action'] ?? '';
+    if (!in_array($act, ['materiel', 'tarifs'], true)) { rep(400, ['err' => 'action']); }
+    $articles = [];
+    if ($act === 'tarifs') {
+        foreach (array_slice(is_array($q['articles'] ?? null) ? $q['articles'] : [], 0, DV_APPLI_TARIFS_MAX) as $a) {
+            $d = mb_substr(trim(is_string($a['d'] ?? null) ? $a['d'] : ''), 0, 200); $u = mb_substr(trim(is_string($a['u'] ?? null) ? $a['u'] : ''), 0, 20);
+            if ($d === '') { rep(400, ['err' => 'vide']); } $articles[] = ['d' => $d, 'u' => $u];
+        }
+        if (!$articles) { rep(400, ['err' => 'vide']); }
+    }
     $presta = $txt('prestation', 300); $prec = $txt('precisions', 1500); $metier = $txt('metier', 60);
-    if ($presta === '') { rep(400, ['err' => 'vide']); }
-    if (preg_match(DV_PII, $metier . ' ' . $presta . ' ' . $prec)) { rep(422, ['err' => 'personnel']); }
+    if ($act === 'materiel' && $presta === '') { rep(400, ['err' => 'vide']); }
+    if (preg_match(DV_PII, $metier . ' ' . $presta . ' ' . $prec . ' ' . implode(' ; ', array_column($articles, 'd')))) { rep(422, ['err' => 'personnel']); }
     $f = dv_appli_base() . '/config-ia.php'; $cfg = is_file($f) ? include $f : [];
     if (empty($cfg['api_key']) || !extension_loaded('curl')) { rep(503, ['err' => 'cle']); }
     if (!dv_appli_quota()) { rep(429, ['err' => 'quota']); }
     @set_time_limit(200);
+    if ($act === 'tarifs') { $r = dv_appli_tarifs($cfg, $metier, $articles); rep($r['err'] ? 502 : 200, $r['err'] ? ['err' => $r['err']] : ['tarifs' => $r['tarifs']]); }
     $x = dv_ia_run($cfg, [dv_appli_consigne($metier, $presta, $prec)])['items'][0];
     if ($x['data'] === null) { rep(502, ['err' => $x['code'] === 401 ? 'cle' : ($x['code'] === 402 ? 'solde' : 'ia')]); }
     $l = dv_appli_liste($x['data']);

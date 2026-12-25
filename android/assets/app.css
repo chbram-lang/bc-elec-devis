@@ -60,3 +60,5 @@ input:focus,textarea:focus{outline:none;border-color:var(--bleu)}
 #toast{position:fixed;left:16px;right:16px;top:16px;background:#1B7F4B;color:#fff;border-radius:12px;padding:13px 16px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}#toast.on{opacity:1}
 @media (min-width:700px){main,footer{padding-left:calc(50% - 320px);padding-right:calc(50% - 320px)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.li .sp{grid-column:1/-1}.ln{border:0;background:none;padding:0 4px 0 0;min-height:44px;color:#1B4A78;font-weight:600;font-size:15px;text-decoration:underline}
+.of{border-bottom:1px solid #E9EDF1}.of .ck{border:0;padding-bottom:0}.of .ln{margin-left:38px}
