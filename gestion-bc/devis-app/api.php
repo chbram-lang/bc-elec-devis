@@ -2,6 +2,7 @@
 declare(strict_types=1);
 // Point d'entrée de l'appli Android (JSON, POST). Pas de session : un jeton par téléphone, envoyé dans X-Appli-Jeton.
 require __DIR__ . '/_dv_ia.php';
+require __DIR__ . '/_dv_prod.php';
 require __DIR__ . '/_dv_appli.php';
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); header('X-Content-Type-Options: nosniff');
@@ -18,7 +19,14 @@ try {
     }
     if (!dv_appli_connu((string)($_SERVER['HTTP_X_APPLI_JETON'] ?? ''))) { rep(401, ['err' => 'jeton']); }
     $act = $q['action'] ?? '';
-    if (!in_array($act, ['materiel', 'tarifs'], true)) { rep(400, ['err' => 'action']); }
+    if (!in_array($act, ['materiel', 'tarifs', 'photo', 'logo'], true)) { rep(400, ['err' => 'action']); }
+    if ($act === 'logo') { $s = dv_appli_logo(); rep($s !== '' ? 200 : 404, $s !== '' ? ['svg' => $s] : ['err' => 'logo']); }
+    if ($act === 'photo') {
+        if (!preg_match('#^https?://#i', $txt('url', 1000))) { rep(400, ['err' => 'vide']); }
+        if (!dv_appli_quota_photo()) { rep(429, ['err' => 'quota']); }
+        $b = dv_appli_photo($txt('url', 1000), $txt('article', 200));
+        rep($b !== '' ? 200 : 404, $b !== '' ? ['image' => base64_encode($b)] : ['err' => 'photo']);
+    }
     $articles = [];
     if ($act === 'tarifs') {
         foreach (array_slice(is_array($q['articles'] ?? null) ? $q['articles'] : [], 0, DV_APPLI_TARIFS_MAX) as $a) {

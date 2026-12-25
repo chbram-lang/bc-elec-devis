@@ -89,6 +89,33 @@
     const client = String(d.client.nom || 'Client').replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim() || 'Client';
     return 'Devis ' + client + ' ' + dateFr(d.date).replace(/\//g, '-') + ' v' + (d.version || 1) + '.pdf';
   }
-  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, depense, prestation, devis, siretValide, ibanValide, dateFr, nomFichier };
+  // Les 3 articles principaux fournis par l'artisan : petites fournitures en dernier, puis du plus cher au moins cher.
+  function principaux(p) {
+    return (p.materiel || []).map((l, i) => ({ l, i })).filter(({ l }) => !l.client && String(l.d || '').trim())
+      .sort((a, b) => !!a.l.petit - !!b.l.petit || pos(b.l.qte) * pos(b.l.pu) - pos(a.l.qte) * pos(a.l.pu) || a.i - b.i).slice(0, 3).map(({ l }) => l);
+  }
+  // Ce que comprend la prestation, en une phrase : celle de l'artisan, sinon ses étapes mises bout à bout.
+  function comprendAuto(p) {
+    const t = (p.taches || []).map((s) => String(s).trim().replace(/[.;,\s]+$/, '')).filter(Boolean).map((s) => (/^.[\p{Lu}\d]/u.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1)));
+    if (!t.length) return '';
+    const sep = t.some((s) => s.includes(',')) ? ' ; ' : ', ';
+    return 'Cette prestation comprend : ' + (t.length > 1 ? t.slice(0, -1).join(sep) + (sep === ', ' ? ' et ' : ' ; ') + t[t.length - 1] : t[0]) + '.';
+  }
+  const comprend = (p) => String(p.phrase || '').trim().replace(/([^.!?…])$/, '$1.') || comprendAuto(p);
+  // Miniature : la photo de l'artisan, sinon celle d'un article toujours chiffré au tarif de la page d'où elle vient.
+  function miniature(p) {
+    const m = p.mini; if (!m) return null;
+    return m.perso || principaux(p).some((l) => l.src && l.src.exact && sources(l).includes(m.url)) ? m : null;
+  }
+  // Prix moyen d'offres déjà ramenées en TTC par unité.
+  function moyenne(offres) { const m = offres.reduce((s, o) => s + pos(o.prix), 0) / offres.length; return m >= 1 ? r2(m) : +m.toFixed(4); }
+  // Offres comparables : même article et taxe connue si possible, sinon même article, sinon les articles proches.
+  function comparables(offres) {
+    const ex = offres.filter((o) => o.exact), sur = ex.filter((o) => o.taxe);
+    return sur.length ? sur : ex.length ? ex : offres;
+  }
+  // Pages dont vient le prix d'une ligne (la version 1.2 n'en gardait qu'une).
+  const sources = (l) => (l.src ? l.src.urls || [l.src.url] : []);
+  const api = { HEURES_JOUR, r2, nombre, euros, court, duree, materiel, depense, prestation, devis, siretValide, ibanValide, dateFr, nomFichier, principaux, comprendAuto, comprend, miniature, moyenne, comparables, sources };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else racine.Calc = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -76,7 +76,12 @@ const cleArticle = (l) => sansAccent(l.d).replace(/[^a-z0-9]+/g, ' ').trim() + '
 let achats = lireJson('achats.json', {});
 const reprendreAchats = (lignes) => { for (const l of lignes) { const a = achats[cleArticle(l)]; if (a && l.achat == null) l.achat = a; } };
 const aChercher = (p) => p.materiel.filter((l) => !l.client && l.d.trim() && (l.pu == null || (l.src && joursDepuis(l.src.t) > PERIME)));
-function poserOffre(l, o) { l.pu = o.prix; l.src = { site: o.site, url: o.url, article: o.article, exact: !!o.exact, taxe: o.taxe || '', affiche: o.affiche, contenance: o.contenance, t: aujourdhui() }; }
+// Le prix client est la moyenne des tarifs retenus.
+function poserOffres(l, os) {
+  const p = os.map((o) => o.prix); l.pu = Calc.moyenne(os);
+  l.src = { urls: os.map((o) => o.url), sites: os.map((o) => o.site), exact: os.every((o) => o.exact), taxe: os.every((o) => o.taxe) ? 'TTC' : '', ecart: Math.max(...p) > 2 * Math.min(...p), t: aujourdhui() };
+}
+const douteux = (s) => !s.exact || !s.taxe || s.ecart || Calc.sources({ src: s }).length === 1;
 // Cherche par lots de 8 articles. Un prix saisi pendant la recherche n'est pas remplacé.
 async function chercherTarifs(p, x, lignes) {
   if (p.attente || !lignes.length) return;
@@ -86,19 +91,52 @@ async function chercherTarifs(p, x, lignes) {
     const lot = lignes.slice(i, i + 8), r = await appelerIa({ action: 'tarifs', metier: nomMetier(p.metier === undefined ? 'elec' : p.metier), articles: lot.map((l) => ({ d: sansClient(l.d, x).slice(0, 200), u: l.u || '' })) });
     if (r.code !== 200 || !Array.isArray(r.j.tarifs)) { panne = r; break; }
     lot.forEach((l, k) => { faits++; const o = (r.j.tarifs[k] || []).filter((z) => Number(z.prix) > 0); if (l.pu != null && !l.src) return;
-      l.offres = o; if (!o.length) return; if (l.src && l.pu !== o[0].prix) changes++; poserOffre(l, o[0]); trouves++; });
+      l.offres = o; if (!o.length) return; const av = l.src ? l.pu : null; poserOffres(l, Calc.comparables(o)); if (av != null && av !== l.pu) changes++; trouves++; });
   }
   delete p.attente; x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x);
+  if (trouves && !panne) chercherPhoto(p, x);
   if (panne && panne.code === 401) Ia.oublier();
   if (presentEst(p, x)) rafraichir();
   if (panne) toast(panne.code === 401 ? 'Ce téléphone n’est plus relié à ton site. Relie-le à nouveau.' : panne.code === 400 && panne.j.err === 'action' ? 'Ton site n’a pas encore la recherche de tarifs : sa mise à jour reste à faire.' : erreurIa(panne));
   else toast(trouves ? trouves + (trouves > 1 ? ' tarifs trouvés' : ' tarif trouvé') + ' sur ' + faits + '.' + (changes ? ' ' + pluriel(changes, 'prix').replace(/prixs$/, 'prix') + ' en changement.' : '') : 'Aucun tarif public trouvé. Précise la désignation ou saisis le prix.');
 }
+// Photo de l'article principal, prise sur la page de son tarif. Jamais celle d'un article seulement proche.
+const articlePhoto = (p) => Calc.principaux(p).find((l) => l.src && l.src.exact);
+async function chercherPhoto(p, x, dire) {
+  const l = articlePhoto(p); if (!l || p.attentePhoto || (p.mini && p.mini.perso) || (Calc.miniature(p) && Calc.sources(l).includes(p.mini.url) && !dire)) return;
+  Object.defineProperty(p, 'attentePhoto', { value: true, configurable: true, enumerable: false }); if (dire) rafraichir();
+  let ok = false, r = null;
+  for (const url of Calc.sources(l).slice(0, 3)) { // 3 pages au plus
+    r = await appelerIa({ action: 'photo', url, article: sansClient(l.d, x).slice(0, 200) });
+    try { if (r.code === 200 && r.j.image && !(p.mini && p.mini.perso)) { const id = uid(); if (garder('photo-' + id + '.txt', await reduire('data:;base64,' + r.j.image, 400, 'image/jpeg'))) { poserMini(p, { id, url }); x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x); ok = true; } } } catch (e) { /* image illisible */ }
+    if (ok || r.code !== 404) break;
+  }
+  delete p.attentePhoto; if (presentEst(p, x) && $('#voile').hidden && (ok || dire)) rafraichir();
+  if (dire && !ok) toast(r.code === 404 || r.code === 200 ? 'Aucune photo utilisable sur ces sites. Mets la tienne.' : r.code === 400 ? 'Ton site n’a pas encore la recherche de photos : sa mise à jour reste à faire.' : erreurIa(r));
+}
+// Logo du site de l'artisan, repris tel quel. Un logo clair, fait pour un fond foncé, est posé sur le bleu du devis pour rester lisible.
+async function logoDuSite(dire) {
+  if (!Ia.relie() || (!dire && (profil.logo || profil.sansLogo))) return;
+  const r = await appelerIa({ action: 'logo' });
+  try { if (r.code !== 200) throw r;
+    const i = new Image(); await new Promise((ok, non) => { i.onload = ok; i.onerror = non; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.j.svg); });
+    const l = i.width || 300, h = i.height || 300, k = 900 / Math.max(l, h), c = document.createElement('canvas'), x = c.getContext('2d'), m = 40; c.width = Math.round(l * k) + 2 * m; c.height = Math.round(h * k) + 2 * m;
+    x.drawImage(i, m, m, c.width - 2 * m, c.height - 2 * m); const o = x.getImageData(0, 0, c.width, c.height).data; let vus = 0, clairs = 0, a = c.width, b = c.height, e = 0, f = 0;
+    for (let q = 0; q < o.length; q += 4) if (o[q + 3] > 40) { vus++; if (Math.min(o[q], o[q + 1], o[q + 2]) > 200) clairs++; const X = q / 4 % c.width, Y = Math.floor(q / 4 / c.width); a = Math.min(a, X); e = Math.max(e, X); b = Math.min(b, Y); f = Math.max(f, Y); }
+    if (vus < 200) throw r;
+    const fonce = clairs / vus > 0.4 && vus < 0.9 * (e - a + 1) * (f - b + 1), g = fonce ? m : 0, z = document.createElement('canvas'), y = z.getContext('2d'); z.width = e - a + 1 + 2 * g; z.height = f - b + 1 + 2 * g;
+    if (fonce) { y.fillStyle = '#0F2A43'; y.fillRect(0, 0, z.width, z.height); } y.drawImage(c, a, b, e - a + 1, f - b + 1, g, g, e - a + 1, f - b + 1);
+    profil.logo = z.toDataURL('image/png'); delete profil.sansLogo; garder('profil.json', profil); toast('Logo de ton site ajouté à tes devis.'); if (vue.nom === 'reglages') rafraichir();
+  } catch (err) { if (dire) toast(r.code === 404 || r.code === 200 ? 'Aucun logo utilisable sur ton site. Ajoute ton fichier.' : r.code === 400 ? 'Ton site n’a pas encore cette fonction : sa mise à jour reste à faire.' : erreurIa(r)); }
+}
+function poserMini(p, m) { const a = p.mini; if (m) p.mini = m; else delete p.mini; if (a) nettoyerPhotos([a.id]); }
+const idsPhotos = (p) => p.photos.map((x) => x.id).concat(p.mini ? [p.mini.id] : []);
 const presentEst = (p, x) => d === x && vue.nom === 'prestation' && vue.p === p.id;
 const margeLigne = (l) => (l.achat != null && l.pu != null ? Calc.r2((l.pu - l.achat) * l.qte) : null);
 function origine(l) {
   const m = margeLigne(l), s = l.src;
-  return (s ? `Tarif public ${esc(s.site)}, vu le ${Calc.dateFr(s.t)}${s.contenance > 1 ? `, ${euros(s.affiche)} pour ${court(s.contenance)}` : ''}${s.taxe === 'HT' ? ', converti en TTC' : ''}. ${s.exact && s.taxe ? '' : `<span class="et att">${s.exact ? 'HT ou TTC non précisé' : 'Article proche'}</span> `}` : l.offres && l.pu == null ? 'Aucun tarif public trouvé. ' : '')
+  const n = s ? Calc.sources(l).length : 0, et = (t) => `<span class="et att">${t}</span> `;
+  return (s ? `${n > 1 ? 'Prix moyen de ' + n + ' tarifs publics' : 'Tarif public'} (${esc((s.sites || [s.site]).join(', '))}), vu le ${Calc.dateFr(s.t)}. ${n === 1 ? et('Un seul tarif trouvé') : ''}${s.exact ? '' : et(n > 1 ? 'Articles proches' : 'Article proche')}${s.taxe ? '' : et('HT ou TTC non précisé')}${s.ecart ? et('Écart important') : ''}` : l.offres && l.pu == null ? 'Aucun tarif public trouvé. ' : '')
     + (m == null ? '' : `<b${m < 0 ? ' style="color:var(--rouge)"' : ''}>${m < 0 ? 'Perte' : 'Ta marge'} : ${euros(Math.abs(m))}.</b> `);
 }
 
@@ -133,7 +171,7 @@ function nouveauDevis(client) {
 function ouvrirAjout(p) { while (pile.length && pile[pile.length - 1].nom === 'choisir') pile.pop(); aller('prestation', { p: p.id }, true); }
 function ajouterPrestation(src, titre) {
   const m = src || {};
-  const p = { id: uid(), ic: m.ic || '🛠️', titre: titre || m.titre || '', heures: m.heures || 0, forfait: m.forfait || 0, note: m.note || '', offert: false, option: false, valeurOfferte: 0,
+  const p = { id: uid(), ic: m.ic || '🛠️', titre: titre || m.titre || '', heures: m.heures || 0, forfait: m.forfait || 0, note: m.note || '', phrase: m.phrase || '', offert: false, option: false, valeurOfferte: 0,
     metier: src ? (m.metier === undefined ? 'elec' : m.metier) : (vue.metier || (MOTS_ELEC.test(titre) ? 'elec' : '')), percage: src ? !!m.percage : true, tableau: !!m.tableau, taches: (m.taches || []).slice(), photos: [],
     questions: (m.questions || []).map((q) => ({ q: q.q, choix: q.choix.slice(), rep: '' })),
     materiel: (m.materiel || []).map((l) => (typeof l === 'string' ? { d: l, qte: 1, pu: null, client: false, auto: l } : copie(l))) };
@@ -231,8 +269,10 @@ const VUES = {
       <div class="c"><b>Matériel</b>${p.attente ? `<button class="b" disabled>${p.attente === 'tarifs' ? 'Recherche des tarifs publics…' : 'DeepSeek prépare la liste…'}</button>` : `<button class="b" data-a="ia">${p.propose ? 'Voir la liste de DeepSeek' : 'Demander la liste à DeepSeek'}</button>`}${!p.attente && aChercher(p).length ? '<button class="b" data-a="tarifs">Chercher les tarifs publics</button>' : ''}${champ('Montant global de matériel, en €', 'o.forfait', p.forfait, { num: 1, ex: '0' })}<p class="s">Ou détaille ligne par ligne. Le client ne voit que le prix de la prestation.</p>
         ${p.materiel.map((l, i) => `<div class="li"><input type="text" data-m="o.materiel.${i}.d" value="${esc(l.d)}" aria-label="Désignation" placeholder="Désignation"><button class="x" data-a="supMat" data-v="${i}" aria-label="Retirer ${esc(l.d)}">✕</button><div class="qp"><input type="text" inputmode="decimal" data-n="1" data-m="o.materiel.${i}.qte" value="${court(l.qte)}" aria-label="Quantité${l.u ? ' en ' + esc(l.u) : ''}"><input type="text" inputmode="decimal" data-n="nul" data-m="o.materiel.${i}.pu" value="${l.pu == null ? '' : court(l.pu)}" placeholder="Prix client €${l.u ? ' / ' + esc(l.u) : ''}" aria-label="Prix unitaire"${l.client ? ' disabled' : ''}><button class="et ${l.client ? 'att' : ''}" style="border:0;min-height:44px" data-a="matClient" data-v="${i}">${l.client ? 'Client fournit' : 'Je fournis'}</button></div>${l.client || (!l.src && !l.offres && l.pu == null) ? '' : `<div class="s sp"><span class="or">${origine(l)}</span><button class="ln" data-a="prixLigne" data-v="${i}">Source et marge</button></div>`}</div>`).join('')}
         <button class="b t" data-a="ajMat">Ajouter une ligne</button></div>
-      <div class="c"><b>Ce qui sera réalisé</b>${p.taches.map((t, i) => `<div class="li"><input type="text" data-m="o.taches.${i}" value="${esc(t)}" aria-label="Étape ${i + 1}"><button class="x" data-a="supTache" data-v="${i}" aria-label="Retirer cette étape">✕</button></div>`).join('')}<button class="b t" data-a="ajTache">Ajouter une étape</button>${champ('Précision écrite sur le devis (facultatif)', 'o.note', p.note, { long: 1 })}</div>
-      <div class="c"><b>Photos</b><div class="ph">${p.photos.map((x) => `<button data-a="photo" data-v="${x.id}"><img alt="${esc(x.legende || 'Photo')}" src="${Disque.lire('photo-' + x.id + '.txt') || ''}"></button>`).join('')}</div><button class="b t" data-a="ajPhoto">Ajouter une photo</button></div>
+      <div class="c"><b>Ce qui sera réalisé</b>${p.taches.map((t, i) => `<div class="li"><input type="text" data-m="o.taches.${i}" value="${esc(t)}" aria-label="Étape ${i + 1}"><button class="x" data-a="supTache" data-v="${i}" aria-label="Retirer cette étape">✕</button></div>`).join('')}<button class="b t" data-a="ajTache">Ajouter une étape</button>${champ('Ce que comprend la prestation, en une phrase', 'o.phrase', p.phrase || '', { long: 1, ex: Calc.comprendAuto(p) || 'Cette prestation comprend…' })}${champ('Précision écrite sur le devis (facultatif)', 'o.note', p.note, { long: 1 })}</div>
+      <div class="c"><b>Miniature sur le devis</b>${Calc.miniature(p) ? `<div class="r"><img class="mini" alt="Miniature" src="${Disque.lire('photo-' + p.mini.id + '.txt') || ''}"><span class="s">${p.mini.perso ? 'Ta photo.' : 'Photo de l’article chiffré, prise sur la page de son tarif.'}</span></div>` : `<p class="s">${articlePhoto(p) ? 'L’appli peut reprendre la photo de l’article principal.' : 'Mets ta photo. L’appli en trouve une quand le tarif de l’article exact est connu.'}</p>`}
+        ${!Calc.miniature(p) && articlePhoto(p) && Ia.relie() ? `<button class="b" data-a="miniWeb"${p.attentePhoto ? ' disabled' : ''}>${p.attentePhoto ? 'Recherche de la photo…' : 'Chercher la photo de l’article'}</button>` : ''}<div class="duo"><button class="b n" data-a="miniPerso">Mettre ma photo</button>${Calc.miniature(p) ? '<button class="b n" data-a="miniSup">Retirer</button>' : ''}</div></div>
+      <div class="c"><b>Photos du chantier</b><div class="ph">${p.photos.map((x) => `<button data-a="photo" data-v="${x.id}"><img alt="${esc(x.legende || 'Photo')}" src="${Disque.lire('photo-' + x.id + '.txt') || ''}"></button>`).join('')}</div><button class="b t" data-a="ajPhoto">Ajouter une photo</button></div>
       <div class="c">${bascule('option', 'Option, hors total', p.option)}${bascule('offert', 'Offerte au client', p.offert)}${p.offert ? champ('Valeur affichée barrée, en €', 'o.valeurOfferte', p.valeurOfferte, { num: 1 }) : ''}${bascule('percage', 'Je perce ou je dépose', p.percage)}</div>
       <button class="b n" data-a="modele">Enregistrer dans mes modèles</button><button class="b d" data-a="supPresta">Supprimer cette prestation</button></main>
       <footer><div class="r b0"><span class="s" id="detail">${detail(p, c)}</span><span class="px" id="prix" style="font-size:22px">${euros(c.prix)}</span></div><button class="b p" data-a="retour">Terminé</button></footer>`; },
@@ -265,7 +305,7 @@ const VUES = {
   reglages: () => { const e1 = profil.siret && !Calc.siretValide(profil.siret), e2 = profil.iban && !Calc.ibanValide(profil.iban);
     return tete('Réglages', 'Ces informations s’impriment sur tes devis.') + `<main>
       <h2>Mon entreprise</h2><div class="c">${champ('Nom de l’entreprise', 'r.raison', profil.raison)}${champ('Ton nom', 'r.nom', profil.nom)}${champ('Activité écrite sous le nom (facultatif)', 'r.metier', profil.metier, { ex: 'Rénovation tous corps d’état' })}${champ('Adresse', 'r.adresse', profil.adresse)}<div class="duo">${champ('Téléphone', 'r.tel', profil.tel, { type: 'tel' })}${champ('E-mail', 'r.email', profil.email, { type: 'email' })}</div>${champ('SIREN ou SIRET', 'r.siret', profil.siret, { type: 'tel' })}<div class="err" id="eSiret"${e1 ? '' : ' hidden'}>Ce numéro ne passe pas le contrôle : vérifie la saisie.</div>${champ('Assurance : assureur, contrat, zone couverte', 'r.assurance', profil.assurance, { long: 1 })}
-        ${profil.logo ? `<div class="r"><img src="${profil.logo}" alt="Logo" style="height:64px;max-width:160px;object-fit:contain"><button class="b d" style="width:auto" data-a="supLogo">Retirer</button></div>` : '<button class="b t" data-a="logo">Ajouter mon logo</button>'}</div>
+        ${profil.logo ? `<div class="r"><img src="${profil.logo}" alt="Logo" style="height:64px;max-width:160px;object-fit:contain"><button class="b d" style="width:auto" data-a="supLogo">Retirer</button></div>` : `${Ia.relie() ? '<button class="b" data-a="logoSite">Reprendre le logo de mon site</button>' : ''}<button class="b t" data-a="logo">Ajouter mon logo</button>`}</div>
       <h2>Mes métiers</h2><div class="c">${choixMetiers()}</div>
       <h2>Matériel et tarifs par DeepSeek</h2><div class="c">${Ia.relie() ? '<div class="r"><b>Appli reliée à ton site</b><span class="et ok">Active</span></div><button class="b n" data-a="delier">Couper la liaison</button>' : '<p class="s">Relie l’appli à ton site : ta clé DeepSeek y est déjà et n’en sort pas.</p><button class="b" data-a="relier">Relier l’appli</button>'}<p class="s">DeepSeek reçoit seulement le métier, la prestation, tes précisions et le nom des articles dont il cherche le tarif public. Le nom, l’adresse et les coordonnées du client ne sont pas envoyés.</p></div>
       <h2>Mes prix</h2><div class="c">${champ('Taux journalier (7 h), en €', 'r.taux', profil.taux, { num: 1 })}<div><b>Déplacement</b>${puces('rDep', [['offert', 'Offert'], ['facture', 'Facturé'], ['aucun', 'Ne pas afficher']], profil.deplacement)}</div>${champ('Déplacement par jour de chantier, en €', 'r.deplacementTarif', profil.deplacementTarif, { num: 1 })}${champ('Numéro du prochain devis', 'r.prochain', profil.prochain, { num: 1 })}</div>
@@ -284,12 +324,16 @@ function cartePresta(p, i, c, fige) {
 // Points à relire avant l'envoi. Aucun ne bloque.
 function alertes() {
   const c = calcul(d), a = [], nz = d.prestations.filter((p) => !p.heures && !p.offert).map((p) => p.titre);
+  if (!profil.logo) a.push('Ton logo manque : ajoute-le dans Réglages.');
   if (!d.client.nom) a.push('Le nom du client est vide.');
   if (!d.taux) a.push('Le taux journalier est à zéro.');
   if (nz.length) a.push('Durée à saisir : ' + nz.join(', ') + '.');
   if (c.sansPrix) a.push(pluriel(c.sansPrix, 'ligne') + ' de matériel sans prix : le total est trop bas.');
   const lg = d.prestations.filter((p) => !p.offert).flatMap((p) => p.materiel.filter((l) => !l.client)), dire = (n, un, pl) => { if (n) a.push(n > 1 ? n + ' ' + pl : '1 ' + un); };
-  dire(lg.filter((l) => l.src && (!l.src.exact || !l.src.taxe)).length, 'tarif public à vérifier dans le matériel.', 'tarifs publics à vérifier dans le matériel.');
+  const sansPhrase = d.prestations.filter((p) => !Calc.comprend(p)).map((p) => p.titre), sansMini = d.prestations.filter((p) => !Calc.miniature(p)).map((p) => p.titre);
+  if (sansPhrase.length) a.push('Phrase « comprend » à écrire : ' + sansPhrase.join(' ; ') + '.');
+  if (sansMini.length) a.push('Sans miniature : ' + sansMini.join(' ; ') + '.');
+  dire(lg.filter((l) => l.src && douteux(l.src)).length, 'prix d’article à vérifier : un seul tarif, article proche ou écart important.', 'prix d’articles à vérifier : un seul tarif, articles proches ou écart important.');
   dire(lg.filter((l) => l.src && joursDepuis(l.src.t) > PERIME).length, 'tarif public date de plus de 30 jours.', 'tarifs publics datent de plus de 30 jours.');
   const perte = lg.filter((l) => margeLigne(l) < 0).map((l) => l.d); if (perte.length) a.push('Vendu moins cher que ton achat : ' + perte.join(' ; ') + '.');
   if (!profil.siret || !Calc.siretValide(profil.siret)) a.push('SIREN ou SIRET absent ou incorrect dans Réglages.');
@@ -305,6 +349,7 @@ function alertes() {
 let pdfPret = null;
 function fabriquer() {
   const photos = {};
+  for (const p of d.prestations) { const m = Calc.miniature(p), t = m && Disque.lire('photo-' + m.id + '.txt'); if (t) photos[m.id] = t; }
   for (const p of d.prestations) for (const x of p.photos) { const t = Disque.lire('photo-' + x.id + '.txt'); if (t) photos[x.id] = t; }
   const r = Pdf.genere({ devis: d, profil, calcul: calcul(d), photos, Calc });
   r.b64 = r.doc.output('datauristring').split('base64,')[1];
@@ -319,15 +364,17 @@ function dessinerApercu() {
 
 // ---------- Photos : réduites avant d'être gardées
 function reduire(f, cote, type) {
-  return new Promise((ok, non) => { const l = new FileReader(); l.onerror = non; l.onload = () => { const i = new Image(); i.onerror = non; i.onload = () => {
+  return new Promise((ok, non) => { const charger = (src) => { const i = new Image(); i.onerror = non; i.onload = () => {
     const k = Math.min(1, cote / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.width * k)); c.height = Math.max(1, Math.round(i.height * k));
-    const x = c.getContext('2d'); if (type === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); } x.drawImage(i, 0, 0, c.width, c.height); ok(c.toDataURL(type, 0.8)); }; i.src = l.result; }; l.readAsDataURL(f); });
+    const x = c.getContext('2d'); if (type === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); } x.drawImage(i, 0, 0, c.width, c.height); ok(c.toDataURL(type, 0.8)); }; i.src = src; };
+    if (typeof f === 'string') return charger(f);
+    const l = new FileReader(); l.onerror = non; l.onload = () => charger(l.result); l.readAsDataURL(f); });
 }
 function choisirFichier(accept, multiple) {
   return new Promise((ok) => { const f = $('#fichier'); f.value = ''; f.accept = accept; f.multiple = !!multiple; f.onchange = () => ok([...f.files]); f.click(); });
 }
 // Une photo peut servir à deux versions d'un devis : le fichier n'est effacé que s'il n'est plus utilisé.
-function nettoyerPhotos(ids) { for (const id of ids) if (!tous.some((x) => x.prestations.some((p) => p.photos.some((f) => f.id === id)))) Disque.supprimer('photo-' + id + '.txt'); }
+function nettoyerPhotos(ids) { for (const id of ids) if (!tous.some((x) => x.prestations.some((p) => idsPhotos(p).includes(id)))) Disque.supprimer('photo-' + id + '.txt'); }
 
 // ---------- Fenêtres
 function feuille(html, brancher) { const v = $('#voile'); v.innerHTML = `<div role="dialog" aria-modal="true">${html}</div>`; v.hidden = false; brancher && brancher(v); }
@@ -340,7 +387,7 @@ let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classLis
 function compterListe(p) { const n = p.propose.l.filter((l) => l.on).length, b = $('#oui'); b.textContent = n ? 'Ajouter ' + pluriel(n, 'ligne') : 'Ne rien ajouter'; }
 function montrerListe(p) {
   const groupe = (t, petit) => { const g = p.propose.l.map((l, i) => [l, i]).filter(([l]) => l.petit === petit); return g.length ? `<b>${t}</b><div>${g.map(([l, i]) => coche('cocheM', i, court(l.qte) + (l.u ? ' ' + l.u : '') + ' · ' + l.d, l.on)).join('')}</div>` : ''; };
-  feuille(`<h3>Matériel proposé par DeepSeek</h3><p>Relis les quantités : l’IA peut se tromper. Les tarifs publics sont cherchés ensuite.</p>${groupe('Matériel', false)}${groupe('Petites fournitures', true)}${p.propose.h.length ? `<div class="c"><span class="et att">À vérifier</span>${p.propose.h.map((h) => `<div class="s">${esc(h)}</div>`).join('')}</div>` : ''}<button class="b p" id="oui"></button><button class="b n" id="autre">Demander une autre liste</button>`, () => {
+  feuille(`<h3>Matériel proposé par DeepSeek</h3><p>Relis les quantités : l’IA peut se tromper. Les tarifs publics sont cherchés ensuite.</p>${groupe('Matériel', false)}${groupe('Petites fournitures', true)}${p.propose.h.length ? `<div class="c"><span class="et att">À vérifier</span>${p.propose.h.map((h) => `<div class="s">${esc(h)}</div>`).join('')}</div>` : ''}${p.propose.c && !Calc.comprend(p) ? `<div class="c"><b>Phrase pour le devis</b><div class="s">${esc(p.propose.c)} Tu pourras la corriger.</div></div>` : ''}<button class="b p" id="oui"></button><button class="b n" id="autre">Demander une autre liste</button>`, () => {
     compterListe(p);
     $('#autre').onclick = () => { delete p.propose; fermer(); sauver(); ACT.ia(); };
     $('#oui').onclick = () => {
@@ -348,7 +395,8 @@ function montrerListe(p) {
       // Les lignes de départ jamais touchées laissent la place à la liste.
       if (pris.length) p.materiel = p.materiel.filter((l) => !(l.auto && l.auto === l.d && (l.pu == null || l.src) && l.qte === 1 && !l.client));
       const deja = new Set(p.materiel.map((l) => sansAccent(l.d)));
-      const neuves = pris.filter((l) => !deja.has(sansAccent(l.d))).map((l) => ({ d: l.d, qte: l.qte, u: l.u, pu: null, client: false })); reprendreAchats(neuves); p.materiel.push(...neuves);
+      const neuves = pris.filter((l) => !deja.has(sansAccent(l.d))).map((l) => ({ d: l.d, qte: l.qte, u: l.u, pu: null, client: false, petit: l.petit })); reprendreAchats(neuves); p.materiel.push(...neuves);
+      if (p.propose.c && !Calc.comprend(p)) p.phrase = p.propose.c;
       delete p.propose; fermer(); sauver(); rafraichir(); if (neuves.length) chercherTarifs(p, d, neuves.map((l) => p.materiel[p.materiel.indexOf(l)]));
     }; });
 }
@@ -356,18 +404,19 @@ function montrerListe(p) {
 // Source d'un prix, autres tarifs trouvés, et prix d'achat pour voir la marge
 function detailPrix(p, l) {
   const x = d, o = l.offres || [];
-  feuille(`<h3>${esc(l.d || 'Article')}</h3>${o.map((z, i) => `<div class="of"><button class="ck" role="checkbox" aria-checked="${!!(l.src && l.src.url === z.url)}" data-o="${i}"><i></i><span><b>${euros(z.prix)}${l.u ? ' / ' + esc(l.u) : ''}</b>, ${esc(z.site)}${z.exact ? '' : ' <span class="et att">Article proche</span>'}<br><span class="s">${esc(z.article)}. Affiché ${euros(z.affiche)}${z.taxe ? ' ' + z.taxe : ', HT ou TTC non précisé'}${z.contenance > 1 ? ' pour ' + court(z.contenance) : ''}.</span></span></button><button class="ln" data-p="${i}">Voir la page</button></div>`).join('')}
+  feuille(`<h3>${esc(l.d || 'Article')}</h3>${o.length ? '<p id="moy"></p>' : ''}${o.map((z, i) => `<div class="of"><button class="ck" role="checkbox" aria-checked="${Calc.sources(l).includes(z.url)}" data-o="${i}"><i></i><span><b>${euros(z.prix)}${l.u ? ' / ' + esc(l.u) : ''}</b>, ${esc(z.site)}${z.exact ? '' : ' <span class="et att">Article proche</span>'}<br><span class="s">${esc(z.article)}. Affiché ${euros(z.affiche)}${z.taxe ? ' ' + z.taxe : ', HT ou TTC non précisé'}${z.contenance > 1 ? ' pour ' + court(z.contenance) : ''}.</span></span></button><button class="ln" data-p="${i}">Voir la page</button></div>`).join('')}
     <div class="duo"><label>Ton prix d’achat (facultatif)<input type="text" inputmode="decimal" id="ach" value="${l.achat == null ? '' : court(l.achat / TVA)}"></label><div class="pu" style="align-self:end"><button id="aHt" aria-pressed="true">HT</button><button id="aTtc" aria-pressed="false">TTC</button></div></div><p class="s" id="mg"></p><button class="b p" id="oui">Enregistrer</button>${Ia.relie() ? '<button class="b n" id="enc">Chercher à nouveau</button>' : ''}<button class="b n" data-a="fermer">Annuler</button>`, () => {
-    let ttc = false, choix = l.src ? o.findIndex((z) => z.url === l.src.url) : -1, touche = false;
-    const pu = () => (choix >= 0 ? o[choix].prix : l.pu), achat = () => { if (!touche) return l.achat == null ? null : l.achat; const v = nombre($('#ach').value); return v ? +(ttc ? v : v * TVA).toFixed(4) : null; };
+    let ttc = false, touche = false; const pris = () => o.filter((z, i) => coches[i]), coches = o.map((z) => Calc.sources(l).includes(z.url)), avant = coches.join();
+    const pu = () => (pris().length ? (coches.join() === avant ? l.pu : Calc.moyenne(pris())) : l.pu), achat = () => { if (!touche) return l.achat == null ? null : l.achat; const v = nombre($('#ach').value); return v ? +(ttc ? v : v * TVA).toFixed(4) : null; };
     const voir = () => { $('#aHt').setAttribute('aria-pressed', !ttc); $('#aTtc').setAttribute('aria-pressed', ttc); const a = achat(), m = a == null || pu() == null ? null : Calc.r2((pu() - a) * l.qte);
+      if ($('#moy')) $('#moy').textContent = pris().length ? 'Prix client : ' + euros(pu()) + (pris().length > 1 ? ', moyenne des ' + pris().length + ' tarifs cochés.' : ', un seul tarif coché.') : 'Aucun tarif coché : ton prix saisi est gardé.';
       $('#mg').textContent = m == null ? 'En franchise de TVA, ton coût est le prix TTC. Le client ne voit ni ton achat ni ta marge.' : 'Tu paies ' + euros(a) + ' TTC. ' + (m < 0 ? 'Tu perds ' : 'Ta marge : ') + euros(Math.abs(m)) + (l.qte !== 1 ? ' pour ' + court(l.qte) : '') + '.'; };
     $('#ach').oninput = () => { touche = true; voir(); }; $('#aHt').onclick = () => { ttc = false; touche = true; voir(); }; $('#aTtc').onclick = () => { ttc = true; touche = true; voir(); }; voir();
-    document.querySelectorAll('[data-o]').forEach((b) => { b.onclick = () => { choix = +b.dataset.o; document.querySelectorAll('[data-o]').forEach((c) => c.setAttribute('aria-checked', c === b)); voir(); }; });
+    document.querySelectorAll('[data-o]').forEach((b) => { b.onclick = () => { const k = +b.dataset.o; coches[k] = !coches[k]; b.setAttribute('aria-checked', coches[k]); voir(); }; });
     document.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => Ia.ouvrir(o[+b.dataset.p].url); });
     if ($('#enc')) $('#enc').onclick = () => { fermer(); if (l.pu != null && !l.src) l.pu = null; chercherTarifs(p, x, [l]); };
-    $('#oui').onclick = () => { if (choix >= 0 && !(l.src && l.src.url === o[choix].url)) poserOffre(l, o[choix]); const a = achat(), k = cleArticle(l);
-      if (a == null) { delete l.achat; if (touche) delete achats[k]; } else { l.achat = a; achats[k] = a; } if (touche) garder('achats.json', achats); fermer(); sauver(); rafraichir(); }; });
+    $('#oui').onclick = () => { if (coches.join() !== avant) { if (pris().length) poserOffres(l, pris()); else delete l.src; } const a = achat(), k = cleArticle(l);
+      if (a == null) { delete l.achat; if (touche) delete achats[k]; } else { l.achat = a; achats[k] = a; } if (touche) garder('achats.json', achats); fermer(); sauver(); rafraichir(); if (Ia.relie()) chercherPhoto(p, x); }; });
 }
 
 // ---------- Actions
@@ -389,7 +438,7 @@ const ACT = {
     $('#oui').onclick = async () => { const c = $('#code').value.replace(/\D/g, ''), b = $('#oui'), dire = (t) => { const z = $('#eCode'); if (z) { z.textContent = t; z.hidden = false; b.disabled = false; b.textContent = 'Relier'; } };
       if (c.length !== 8) return dire('Le code a 8 chiffres.'); b.disabled = true; b.textContent = 'Liaison en cours…';
       const r = await appelerIa({ action: 'relier', code: c });
-      if (r.code === 200 && Ia.relie()) { fermer(); rafraichir(); toast('Appli reliée à ton site.'); } else dire(r.code === 403 ? 'Code faux ou expiré. Crée un nouveau code sur ton site.' : r.code === 404 ? 'Cette page n’existe pas encore sur ton site : la mise à jour du site reste à faire.' : erreurIa(r)); }; }); },
+      if (r.code === 200 && Ia.relie()) { fermer(); rafraichir(); toast('Appli reliée à ton site.'); logoDuSite(); } else dire(r.code === 403 ? 'Code faux ou expiré. Crée un nouveau code sur ton site.' : r.code === 404 ? 'Cette page n’existe pas encore sur ton site : la mise à jour du site reste à faire.' : erreurIa(r)); }; }); },
   delier() { confirmer('Couper la liaison ?', 'DeepSeek ne proposera plus de matériel. Tu pourras relier l’appli avec un nouveau code.', 'Couper', () => { Ia.oublier(); rafraichir(); }); },
   async ia() { const p = presta(), x = d;
     if (p.propose) return montrerListe(p);
@@ -398,7 +447,7 @@ const ACT = {
     Object.defineProperty(p, 'attente', { value: true, configurable: true, enumerable: false }); rafraichir();
     const r = await appelerIa(demandeMateriel(p, x)); delete p.attente;
     const ici = d === x && vue.nom === 'prestation' && vue.p === p.id;
-    if (r.code === 200 && Array.isArray(r.j.materiel)) { p.propose = { l: r.j.materiel.map((m) => ({ d: String(m.designation || ''), qte: Number(m.qte) || 1, u: String(m.unite || ''), petit: !!m.petit, on: true })).filter((m) => m.d), h: (r.j.hypotheses || []).map(String) };
+    if (r.code === 200 && Array.isArray(r.j.materiel)) { p.propose = { l: r.j.materiel.map((m) => ({ d: String(m.designation || ''), qte: Number(m.qte) || 1, u: String(m.unite || ''), petit: !!m.petit, on: true })).filter((m) => m.d), h: (r.j.hypotheses || []).map(String), c: String(r.j.comprend || '') };
       x.modifie = Date.now(); if (tous.includes(x)) garder('devis-' + x.id + '.json', x);
       if (ici) { rafraichir(); if ($('#voile').hidden) montrerListe(p); } else toast('Liste de matériel prête : ' + p.titre + '.');
     } else { if (r.code === 401) { Ia.oublier(); toast('Ce téléphone n’est plus relié à ton site. Relie-le à nouveau.'); } else toast(erreurIa(r)); if (ici) rafraichir(); } },
@@ -428,15 +477,18 @@ const ACT = {
     for (const f of await choisirFichier('image/*', true)) { try { const id = uid(); if (garder('photo-' + id + '.txt', await reduire(f, 1400, 'image/jpeg'))) p.photos.push({ id, legende: '', on: true }); } catch (e) { toast('Cette image n’a pas pu être lue.'); } }
     sauver(); rafraichir();
   },
+  miniWeb() { const p = presta(); chercherPhoto(p, d, true); },
+  async miniPerso() { const p = presta(), [f] = await choisirFichier('image/*'); if (!f) return; try { const id = uid(); if (garder('photo-' + id + '.txt', await reduire(f, 600, 'image/jpeg'))) poserMini(p, { id, perso: true }); } catch (e) { toast('Cette image n’a pas pu être lue.'); } sauver(); rafraichir(); },
+  miniSup() { poserMini(presta(), null); sauver(); rafraichir(); },
   photo(v) { const p = presta(), x = p.photos.find((y) => y.id === v);
     feuille(`<img alt="" src="${Disque.lire('photo-' + v + '.txt') || ''}"><label>Légende<input type="text" id="leg" value="${esc(x.legende)}"></label><button class="b p" id="ok">Enregistrer</button><button class="b" id="pdf">${x.on === false ? 'Afficher' : 'Ne pas afficher'} sur le devis</button><button class="b d" id="sup">Supprimer la photo</button>`, () => {
       const fin = () => { x.legende = $('#leg').value.trim(); fermer(); sauver(); rafraichir(); };
       $('#ok').onclick = fin; $('#pdf').onclick = () => { x.on = x.on === false; fin(); };
       $('#sup').onclick = () => { p.photos = p.photos.filter((y) => y !== x); fermer(); sauver(); nettoyerPhotos([v]); rafraichir(); }; }); },
-  modele() { const p = presta(); const m = { id: uid(), ic: p.ic, metier: p.metier, titre: p.titre, heures: p.heures, forfait: p.forfait, note: p.note, percage: p.percage, tableau: p.tableau, taches: p.taches.filter(Boolean), questions: p.questions.map((q) => ({ q: q.q, choix: q.choix })), materiel: copie(p.materiel), reserves: d.reserves.filter((r) => r.src === p.id && r.on).map((r) => r.txt) };
+  modele() { const p = presta(); const m = { id: uid(), ic: p.ic, metier: p.metier, titre: p.titre, heures: p.heures, forfait: p.forfait, note: p.note, phrase: p.phrase, percage: p.percage, tableau: p.tableau, taches: p.taches.filter(Boolean), questions: p.questions.map((q) => ({ q: q.q, choix: q.choix })), materiel: copie(p.materiel), reserves: d.reserves.filter((r) => r.src === p.id && r.on).map((r) => r.txt) };
     const k = modeles.findIndex((x) => x.titre === m.titre); if (k >= 0) { m.id = modeles[k].id; modeles[k] = m; } else modeles.unshift(m); if (garder('modeles.json', modeles)) toast(k >= 0 ? 'Modèle mis à jour.' : 'Modèle enregistré.'); },
   supModele(v) { confirmer('Supprimer ce modèle ?', 'Les devis déjà faits ne changent pas.', 'Supprimer', () => { modeles = modeles.filter((m) => m.id !== v); garder('modeles.json', modeles); rafraichir(); }); },
-  supPresta() { const p = presta(); confirmer('Supprimer « ' + p.titre + ' » ?', 'Ses photos et ses réserves partent avec elle.', 'Supprimer', () => { d.prestations = d.prestations.filter((x) => x !== p); Reserves.accorder(d); sauver(); nettoyerPhotos(p.photos.map((x) => x.id)); retour(); }); },
+  supPresta() { const p = presta(); confirmer('Supprimer « ' + p.titre + ' » ?', 'Ses photos et ses réserves partent avec elle.', 'Supprimer', () => { d.prestations = d.prestations.filter((x) => x !== p); Reserves.accorder(d); sauver(); nettoyerPhotos(idsPhotos(p)); retour(); }); },
   acompte(v) { d.acomptePct = num2(v); sauver(); rafraichir(); },
   deplacement(v) { d.deplacement = v; sauver(); rafraichir(); },
   validite(v) { d.validite = num2(v); sauver(); rafraichir(); },
@@ -449,8 +501,8 @@ const ACT = {
   statut(v) { d.statut = v; sauver(); rafraichir(); },
   version() { const a = d; d = Object.assign(copie(a), { id: uid(), version: a.version + 1, statut: 'brouillon', date: aujourdhui() }); a.statut = 'remplace'; garder('devis-' + a.id + '.json', a); sauver(); toast('Version ' + d.version + ' créée. La version ' + a.version + ' est conservée.'); rendre(); },
   dupliquer() { const a = d; nouveauDevis(); const b = copie(a); Object.assign(d, { titre: b.titre, annee: b.annee, prestations: b.prestations, reserves: b.reserves, prepare: b.prepare, acomptePct: b.acomptePct, deplacement: b.deplacement, deplacementTarif: b.deplacementTarif });
-    d.prestations.forEach((p) => { p.photos = []; p.questions.forEach((q) => { q.rep = ''; }); delete p.propose; }); sauver(); pile = [{ nom: 'accueil' }]; vue = { nom: 'client' }; rendre(); toast('Copie créée au taux de ' + euros(d.taux) + '. Indique le nouveau client.'); },
-  supDevis() { confirmer('Supprimer ce devis ?', 'Le devis ' + d.numero + ' et ses photos seront effacés de ce téléphone.', 'Supprimer', () => { const a = d; clearTimeout(minuterie); minuterie = null; Disque.supprimer('devis-' + a.id + '.json'); tous = tous.filter((x) => x !== a); nettoyerPhotos(a.prestations.flatMap((p) => p.photos.map((x) => x.id))); racine('accueil'); }); },
+    d.prestations.forEach((p) => { p.photos = []; if (p.mini && p.mini.perso) delete p.mini; p.questions.forEach((q) => { q.rep = ''; }); delete p.propose; }); sauver(); pile = [{ nom: 'accueil' }]; vue = { nom: 'client' }; rendre(); toast('Copie créée au taux de ' + euros(d.taux) + '. Indique le nouveau client.'); },
+  supDevis() { confirmer('Supprimer ce devis ?', 'Le devis ' + d.numero + ' et ses photos seront effacés de ce téléphone.', 'Supprimer', () => { const a = d; clearTimeout(minuterie); minuterie = null; Disque.supprimer('devis-' + a.id + '.json'); tous = tous.filter((x) => x !== a); nettoyerPhotos(a.prestations.flatMap(idsPhotos)); racine('accueil'); }); },
   apercu: () => aller('apercu'),
   partager() { if (!pdfPret) return toast('Le PDF n’est pas prêt.');
     if (window.Natif) Natif.partager(pdfPret.b64, pdfPret.fichier, profil.message, d.client.email || ''); else pdfPret.doc.save(pdfPret.fichier);
@@ -458,7 +510,8 @@ const ACT = {
   enregistrerPdf() { if (!pdfPret) return toast('Le PDF n’est pas prêt.'); if (window.Natif) Natif.enregistrer(pdfPret.b64, pdfPret.fichier, 'application/pdf'); else pdfPret.doc.save(pdfPret.fichier); },
   rDep(v) { profil.deplacement = v; garder('profil.json', profil); rafraichir(); },
   async logo() { const [f] = await choisirFichier('image/*'); if (!f) return; try { profil.logo = await reduire(f, 500, 'image/png'); garder('profil.json', profil); } catch (e) { toast('Cette image n’a pas pu être lue.'); } rafraichir(); },
-  supLogo() { profil.logo = ''; garder('profil.json', profil); rafraichir(); },
+  logoSite: () => logoDuSite(true),
+  supLogo() { profil.logo = ''; profil.sansLogo = true; garder('profil.json', profil); rafraichir(); },
   sauvegarde() { const f = {}; for (const n of Disque.lister()) if (NOM_OK.test(n)) f[n] = Disque.lire(n);
     const b = new TextEncoder().encode(JSON.stringify({ appli: 'devis-bc-elec', format: 1, date: aujourdhui(), fichiers: f })); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
     const nom = 'Sauvegarde devis ' + aujourdhui() + '.json';
@@ -493,3 +546,4 @@ document.addEventListener('input', (e) => {
 // Le total du devis se met à jour quand on quitte le champ (pas pendant la frappe).
 document.addEventListener('change', (e) => { if (e.target.dataset.m && vue.nom === 'devis') { sauver(); setTimeout(() => { if (vue.nom === 'devis') rafraichir(); }, 250); } });
 rendre();
+logoDuSite();

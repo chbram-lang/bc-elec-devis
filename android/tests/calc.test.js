@@ -13,6 +13,13 @@ c = C.devis({ acomptePct: 10, prestations: [{ heures: 1.75, materiel: [{ qte: 10
 t('l’acompte couvre le matériel', c.total === 1080 && c.acompte === 1000 && c.acompteReleve, c);
 c = C.devis({ acomptePct: 30, prestations: [{ heures: 7, materiel: [{ qte: 1, pu: 1200, achat: 600 }, { qte: 1, pu: null, achat: 50 }] }] }, regl);
 t('prix d’achat : marge calculée, acompte arrondi qui ne le révèle pas', c.total === 1520 && c.materiel === 1200 && c.margeMateriel === 600 && c.acompte === 608, c);
+const ex = { taches: ['Dépose de l’ancien WC', 'Pose et raccordement', 'VMC contrôlée'], materiel: [{ d: 'Vis', qte: 100, pu: 9, petit: true }, { d: 'A', qte: 1, pu: 10 }, { d: 'B', qte: 3, pu: 50 }, { d: 'Client', qte: 1, pu: 999, client: true }, { d: 'C', qte: 1, pu: null }] };
+t('3 articles principaux : les plus chers, sans ceux du client ni les vis', C.principaux(ex).map((l) => l.d).join() === 'B,A,C');
+t('phrase « comprend »', C.comprend(ex) === 'Cette prestation comprend : dépose de l’ancien WC, pose et raccordement et VMC contrôlée.' && C.comprend({ phrase: ' À moi ', taches: ['x'] }) === 'À moi.' && C.comprend({ taches: [] }) === '', C.comprend(ex));
+const mi = { mini: { id: 'z', url: 'u' }, materiel: [{ d: 'A', qte: 1, pu: 1, src: { url: 'u', exact: true } }] };
+t('miniature seulement pour le modèle chiffré', C.miniature(mi) && !C.miniature({ mini: mi.mini, materiel: [{ d: 'A', qte: 1, pu: 1, src: { url: 'autre', exact: true } }] }) && !C.miniature({ mini: mi.mini, materiel: [{ d: 'A', qte: 1, pu: 1, src: { url: 'u', exact: false } }] }) && C.miniature({ mini: { id: 'z', perso: true }, materiel: [] }));
+const of = (prix, exact, taxe) => ({ prix, exact, taxe });
+t('prix moyen : même article en TTC d’abord', C.moyenne(C.comparables([of(100, true, 'TTC'), of(120, true, 'HT'), of(10, false, 'TTC'), of(500, true, null)])) === 110 && C.comparables([of(1, false, 'TTC'), of(2, false, null)]).length === 2 && C.moyenne([of(0.1), of(0.15)]) === 0.125);
 t('nombres saisis', C.nombre('1 234,5') === 1234.5 && C.nombre('abc') === null && C.nombre('-3') === null && C.nombre('') === null && C.nombre('12,') === 12);
 t('format', C.euros(1234.5) === '1\u00a0234,50\u00a0€' && C.euros(1.005) === '1,01\u00a0€' && C.duree(10.5) === '1,5 j' && C.duree(3) === '3 h');
 t('SIREN et IBAN', C.siretValide('732 829 320') && !C.siretValide('732829321') && C.ibanValide('FR14 2004 1010 0505 0001 3M02 606') && !C.ibanValide('FR15 2004 1010 0505 0001 3M02 606'));

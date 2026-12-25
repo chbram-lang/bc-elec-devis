@@ -51,9 +51,15 @@
     }
 
     // En-tête : l'artisan à gauche, le devis à droite.
-    let xt = G; const haut0 = y;
-    if (p.logo) { const i = image({ data: p.logo }, G, y, 24, 24); if (i) xt = G + 28; }
-    police(14, true, BLEU); let yg = y + 5; for (const l of coupe(p.raison, 112 - xt)) { doc.text(l, xt, yg); yg += 6; }
+    let xt = G, haut1 = y; const haut0 = y;
+    let yg = y + 5;
+    if (p.logo) {
+      let large = false; try { const i = doc.getImageProperties(p.logo); large = i.width > 1.6 * i.height; } catch (e) { /* logo illisible */ }
+      // Un logo en longueur se place au-dessus du nom, un logo carré à sa gauche.
+      const i = large ? image({ data: p.logo }, G, y, 62, 20) : image({ data: p.logo }, G, y, 24, 24);
+      if (i && large) yg = y + i + 7; else if (i) { xt = G + 28; haut1 = y + i; }
+    }
+    police(14, true, BLEU); for (const l of coupe(p.raison, 112 - xt)) { doc.text(l, xt, yg); yg += 6; }
     police(9, false, GRIS);
     [p.nom, p.metier, p.adresse, [p.tel, p.email].filter(Boolean).join(' · '), p.siret ? 'SIREN / SIRET : ' + p.siret : ''].filter(Boolean)
       .forEach((s) => { for (const l of coupe(s, 114 - xt)) { doc.text(l, xt, yg); yg += 4.1; } });
@@ -63,7 +69,7 @@
     police(9.5, false, [255, 255, 255]);
     doc.text(net('Date : ' + Calc.dateFr(d.date) + '   Version : v' + (d.version || 1)), bx + 5, haut0 + 14.5);
     doc.text(net('Valable ' + (d.validite || 30) + ' jours'), bx + 5, haut0 + 20);
-    y = Math.max(yg, haut0 + 27) + 3;
+    y = Math.max(yg, haut1 + 1, haut0 + 27) + 3;
 
     // Client
     const cl = [[d.client.nom, true], [d.client.adresse], [[d.client.tel, d.client.email].filter(Boolean).join(' · ')]].filter((x) => x[0]);
@@ -80,14 +86,18 @@
       doc.text('Prestation', G + 3, y + 4.8); doc.text(droite, D - 3, y + 4.8, { align: 'right' }); y += 9;
     }
     function ligne(pr, no, dessinePrix) {
-      police(10.5, true); const lt = coupe(no + '. ' + pr.titre, 132);
-      place(lt.length * 5 + 10);
-      const y0 = y; police(10.5, true); doc.text(lt, G + 3, y + 4); dessinePrix(y0 + 4); y += lt.length * 5 + 1;
-      const faits = (pr.taches || []).filter(Boolean);
-      if (faits.length) para('Réalisé : ' + faits.map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s)).join(' ; ') + '.', { t: 9, c: GRIS, x: G + 3, l: 135 });
-      if (pr.note) para(pr.note, { t: 9, c: GRIS, x: G + 3, l: 135 });
+      // Miniature à gauche, texte à sa droite. Sans photo, le texte prend toute la place.
+      const m = Calc.miniature(pr), vu = m && photos[m.id] ? m : null, x = vu ? G + 31 : G + 3, larg = vu ? 107 : 135, art = Calc.principaux(pr);
+      police(10.5, true); const lt = coupe(no + '. ' + pr.titre, larg - 3);
+      place(Math.max(lt.length * 5 + 10, vu ? 28 : 0));
+      const y0 = y, page = doc.getNumberOfPages(); if (vu) image({ data: photos[vu.id] }, G + 3, y + 1, 24, 24);
+      police(10.5, true); doc.text(lt, x, y + 4); dessinePrix(y0 + 4); y += lt.length * 5 + 1;
+      const phrase = Calc.comprend(pr); if (phrase) para(phrase, { t: 9, x, l: larg });
+      if (art.length) { para(art.length > 1 ? 'Articles principaux :' : 'Article principal :', { t: 9, gras: true, x, l: larg }); for (const l of art) para('•  ' + l.d.trim(), { t: 9, x: x + 2, l: larg - 2 }); }
+      if (pr.note) para(pr.note, { t: 9, c: GRIS, x, l: larg });
       const rep = (pr.questions || []).filter((x) => x.rep);
-      if (rep.length) para('Précisions : ' + rep.map((x) => x.q.replace(/\s*\?$/, '') + ' : ' + x.rep).join(' ; ') + '.', { t: 9, c: GRIS, x: G + 3, l: 135 });
+      if (rep.length) para('Précisions : ' + rep.map((x) => x.q.replace(/\s*\?$/, '') + ' : ' + x.rep).join(' ; ') + '.', { t: 9, c: GRIS, x, l: larg });
+      if (vu && doc.getNumberOfPages() === page) y = Math.max(y, y0 + 26);
       photosDe(pr);
       y += 1.5; doc.setDrawColor(...TRAIT); doc.setLineWidth(0.25); doc.line(G, y, D, y); y += 2;
     }

@@ -18,6 +18,9 @@ switch ($p) {
         $q = (string)($_GET['q'] ?? ''); $map = ['leroymerlin' => 'produit-ok', 'castorama' => 'produit-ok2', 'bricodepot' => 'produit-rupture', 'rexel' => 'produit-meta', 'domomat' => 'produit-ok3', '123elec' => 'produit-ok', 'manomano' => 'produit-rupture', 'amazon' => 'produit-ok2'];
         foreach ($map as $k => $pg) { if (str_contains($q, $k)) { echo '<html><body><a class="result__a" href="//duckduckgo.com/l/?uddg=' . urlencode("http://127.0.0.1:$port/$pg") . '&rut=x">r</a></body></html>'; exit; } }
         echo '<html><body>aucun résultat</body></html>'; break;
+    case '/photo.png': header('Content-Type: image/png'); readfile(__DIR__ . '/fixtures/photo.png'); break;
+    case '/pac': echo str_replace('Prise renforc\u00e9e 16 A', 'PAC ESSAI-HW140X', $ld(['price' => 1], '/photo.png')); break;
+    case '/pac-logo': echo $ld(['price' => 1], '/logo.png'); break;
     case '/redirection': header('Location: /produit-ok', true, 302); break;
     case '/img.png': header('Content-Type: image/png'); echo base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='); break;
     default: http_response_code(404); echo 'introuvable';

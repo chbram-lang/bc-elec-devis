@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
             int recu = c.getResponseCode();
             InputStream e = recu < 400 ? c.getInputStream() : c.getErrorStream();
             ByteArrayOutputStream b = new ByteArrayOutputStream();
-            if (e != null) { byte[] t = new byte[8192]; int n; while ((n = e.read(t)) > 0 && b.size() < 200000) b.write(t, 0, n); }
+            if (e != null) { byte[] t = new byte[8192]; int n; while ((n = e.read(t)) > 0 && b.size() < 1000000) b.write(t, 0, n); }
             texte = new String(b.toByteArray(), StandardCharsets.UTF_8);
             if (recu == 200) {
                 JSONObject r = new JSONObject(texte);

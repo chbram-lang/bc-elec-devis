@@ -96,24 +96,33 @@ function dv_prod_parse(string $html, string $url = ''): array {
     return $o;
 }
 
-// Miniature mise en cache sur le serveur (réduite si l'extension GD est présente). Retourne l'empreinte, ou '' si impossible.
-function dv_prod_img(string $img, string $page): string {
-    if ($img === '') { return ''; }
+// Adresse complète d'une image citée dans la page $page.
+function dv_prod_img_url(string $img, string $page): string {
     if (str_starts_with($img, '//')) { $img = 'https:' . $img; }
     elseif (!preg_match('#^https?://#i', $img)) { $b = parse_url($page); $root = ($b['scheme'] ?? 'https') . '://' . ($b['host'] ?? '') . (isset($b['port']) ? ':' . $b['port'] : ''); $img = $root . ($img[0] === '/' ? '' : '/') . $img; }
-    $g = dv_http_get($img, 3000000); if (!$g['ok']) { return ''; }
+    return $img;
+}
+// Télécharge une image et la réduit en JPEG si l'extension GD est présente. '' si impossible.
+function dv_prod_img_lire(string $url, int $cote = 240): string {
+    $g = dv_http_get($url, 3000000); if (!$g['ok']) { return ''; }
     $info = @getimagesizefromstring($g['body']);
     if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true)) { return ''; }
-    $dir = dv_base() . '/img'; if (!dv_ensure_dir($dir)) { return ''; }
     $out = $g['body'];
     if (function_exists('imagecreatefromstring') && function_exists('imagejpeg')) {
         $im = @imagecreatefromstring($g['body']);
         if ($im) {
-            $w = imagesx($im); $h = imagesy($im); $s = min(1.0, 240 / max($w, $h)); $nw = max(1, (int)round($w * $s)); $nh = max(1, (int)round($h * $s));
+            $w = imagesx($im); $h = imagesy($im); $s = min(1.0, $cote / max($w, $h)); $nw = max(1, (int)round($w * $s)); $nh = max(1, (int)round($h * $s));
             $c = imagecreatetruecolor($nw, $nh); imagefill($c, 0, 0, (int)imagecolorallocate($c, 255, 255, 255)); imagecopyresampled($c, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
             ob_start(); imagejpeg($c, null, 82); $j = (string)ob_get_clean(); if ($j !== '') { $out = $j; }
         }
     } elseif (strlen($out) > 400000) { return ''; }
+    return $out;
+}
+// Miniature mise en cache sur le serveur. Retourne l'empreinte, ou '' si impossible.
+function dv_prod_img(string $img, string $page): string {
+    if ($img === '') { return ''; }
+    $img = dv_prod_img_url($img, $page); $out = dv_prod_img_lire($img); if ($out === '') { return ''; }
+    $dir = dv_base() . '/img'; if (!dv_ensure_dir($dir)) { return ''; }
     $h = sha1($img);
     return @file_put_contents($dir . '/' . $h . '.img', $out, LOCK_EX) !== false ? $h : '';
 }
